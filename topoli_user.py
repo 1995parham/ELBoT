@@ -261,7 +261,7 @@ def invocation() -> str:
     return base if default_account() == ACCOUNT else f"{base} --account {ACCOUNT}"
 
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 
 #: Set while a command runs with --json, so `die` can answer in the same
 #: format: a caller parsing stdout must get an object, not an empty string.
@@ -3875,12 +3875,65 @@ def export_markdown(entity, rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def media_filename(msg) -> str:
+    """The name an exported file gets: the message id, then the file's own name.
+
+    The id makes the name unique and ties the file to its message, so a second
+    run can tell what it has already saved. Telethon's own naming cannot: it
+    numbers a repeated name (`sticker (3480).webp`) in the order of the run.
+    """
+    f = getattr(msg, "file", None)
+    name = os.path.basename(getattr(f, "name", None) or "")
+    if not name:
+        kind = (media_row(msg) or {}).get("type", "media")
+        name = f"{kind}{getattr(f, 'ext', None) or ''}"
+    return f"{msg.id}-{name}"
+
+
+def saved_media(media_dir: Path) -> dict[int, Path]:
+    """The files an earlier export left in `media_dir`, by message id."""
+    found: dict[int, Path] = {}
+    for path in media_dir.iterdir():
+        head, sep, _ = path.name.partition("-")
+        if sep and head.isdigit() and path.is_file():
+            found[int(head)] = path
+    return found
+
+
+#: How often one file is tried before the export stops. A chat of many gigabytes
+#: meets a timeout or a reset sooner or later; one hiccup must not end the run.
+DOWNLOAD_TRIES = 4
+
+
+async def download_once(cli, msg, media_dir: Path, saved: dict[int, Path]) -> Path | None:
+    """Save the file of `msg`, unless a complete copy is already there."""
+    old = saved.get(msg.id)
+    size = getattr(getattr(msg, "file", None), "size", None)
+    if old is not None and (size is None or old.stat().st_size == size):
+        return old
+    for attempt in range(1, DOWNLOAD_TRIES + 1):
+        try:
+            path = await cli.download_media(msg, file=str(media_dir / media_filename(msg)))
+        except (TimeoutError, ConnectionError) as exc:
+            if attempt == DOWNLOAD_TRIES:
+                raise
+            print(f"topoli-user: message {msg.id}: {exc!r}, try {attempt + 1} of {DOWNLOAD_TRIES}", file=sys.stderr)
+            await asyncio.sleep(5 * attempt)
+        else:
+            return Path(path) if path else None
+    return None
+
+
 async def cmd_export(cli, args) -> None:
     """Save a whole conversation to a file, oldest first.
 
     `history` is for reading a screenful; this is for keeping one: JSON Lines
     for a program (one message per line, the same fields as `history --json`)
     or Markdown for a person, with the media saved beside it on request.
+
+    A long chat with its media takes hours, so the export resumes: each file is
+    named by its message id, a file already saved whole is not fetched again,
+    and when the run stops it still writes the messages it read.
     """
     entity = await resolve(cli, args.chat)
     me = await cli.get_me()
@@ -3889,26 +3942,36 @@ async def cmd_export(cli, args) -> None:
     out = Path(args.out).expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
     media_dir = Path(args.media).expanduser() if args.media else None
+    saved: dict[int, Path] = {}
     if media_dir:
         media_dir.mkdir(parents=True, exist_ok=True)
+        saved = saved_media(media_dir)
+        if saved:
+            say(args, f"  {len(saved)} file(s) already in {media_dir}; they are not fetched again")
 
     rows = []
-    async for msg in cli.iter_messages(entity, reverse=True, offset_date=since, limit=args.limit or None):
-        if until and msg.date and msg.date.astimezone(UTC) > until:
-            break
-        row = msg_row(msg, me.id)
-        if media_dir and msg.media:
-            path = await cli.download_media(msg, file=str(media_dir))
-            if path:
-                row["file"] = str(path)
-        rows.append(row)
-        if len(rows) % 500 == 0:
-            say(args, f"  {len(rows)} message(s)…")
-
-    if args.format == "md":
-        out.write_text(export_markdown(entity, rows) + "\n")
-    else:
-        out.write_text("".join(json.dumps(r, ensure_ascii=False, default=str) + "\n" for r in rows))
+    complete = False
+    try:
+        async for msg in cli.iter_messages(entity, reverse=True, offset_date=since, limit=args.limit or None):
+            if until and msg.date and msg.date.astimezone(UTC) > until:
+                break
+            row = msg_row(msg, me.id)
+            if media_dir and msg.media:
+                path = await download_once(cli, msg, media_dir, saved)
+                if path:
+                    row["file"] = str(path)
+            rows.append(row)
+            if len(rows) % 500 == 0:
+                say(args, f"  {len(rows)} message(s)…")
+        complete = True
+    finally:
+        if args.format == "md":
+            out.write_text(export_markdown(entity, rows) + "\n")
+        else:
+            out.write_text("".join(json.dumps(r, ensure_ascii=False, default=str) + "\n" for r in rows))
+        if not complete:
+            stop = f"topoli-user: stopped after {len(rows)} message(s), written to {out}; run again to resume"
+            print(stop, file=sys.stderr)
     result(
         args,
         {"chat": entity_row(entity), "path": str(out), "format": args.format, "messages": len(rows)},
@@ -5298,7 +5361,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--since", help="start at this ISO date")
     sp.add_argument("--until", help="stop at this ISO date")
     sp.add_argument("--limit", type=int, default=0, help="at most this many messages (0: all)")
-    sp.add_argument("--media", metavar="DIR", help="also download every file into DIR")
+    sp.add_argument(
+        "--media",
+        metavar="DIR",
+        help="also save every file into DIR as <message id>-<name>; a rerun skips saved files",
+    )
     sp.set_defaults(fn=cmd_export)
 
     # --- writing that only Parham sees, and housekeeping --------------------
