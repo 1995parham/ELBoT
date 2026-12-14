@@ -9,6 +9,7 @@ from --after, and exits with LISTEN_TIMED_OUT when --count was not reached.
 
 import argparse
 import asyncio
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -24,9 +25,10 @@ def msg(id_: int, out: bool = False, chat_id: int = 42):
 class FakeClient:
     """A chat's history, served as Telethon's get_messages serves it: newest first."""
 
-    def __init__(self, history=(), fail: int = 0):
+    def __init__(self, history=(), fail: int = 0, connected: bool = True):
         self.history = list(history)
         self.fail = fail
+        self.connected = connected
         self.handlers: list = []
 
     async def get_messages(self, chat, *, min_id: int = 0, limit: int = 100):
@@ -46,7 +48,7 @@ class FakeClient:
         self.handlers.remove(fn)
 
     def is_connected(self):
-        return True
+        return self.connected
 
 
 CHAT = SimpleNamespace(id=42)
@@ -139,3 +141,36 @@ class TestListen:
         with pytest.raises(SystemExit) as exc:
             asyncio.run(t.cmd_listen(cli, args("ali", timeout=5)))
         assert exc.value.code == 1
+
+
+class TestUpdateLoopFailure:
+    def record(self, message: str, exc: Exception | None = None) -> logging.LogRecord:
+        info = (type(exc), exc, None) if exc else None
+        return logging.LogRecord("telethon.client.updates", logging.ERROR, __file__, 1, message, None, info)
+
+    def test_the_fatal_traceback_becomes_one_line(self, capsys):
+        exc = RuntimeError("Called end_get_diff on an entry which was not getting diff for")
+        message = "Fatal error handling updates (this is a bug in Telethon v1.46.0, please report it)"
+        assert t.UpdateLoopFailure().filter(self.record(message, exc)) is False
+        err = capsys.readouterr().err
+        assert err.count("\n") == 1
+        assert "RuntimeError: Called end_get_diff" in err
+
+    def test_other_records_pass(self):
+        assert t.UpdateLoopFailure().filter(self.record("Server closed the connection")) is True
+
+    def test_it_is_on_telethons_logger(self):
+        assert any(isinstance(f, t.UpdateLoopFailure) for f in logging.getLogger("telethon.client.updates").filters)
+
+
+class TestReconnect:
+    def test_a_dropped_client_connects_again_before_reading(self, monkeypatch):
+        cli = FakeClient([msg(6)], connected=False)
+
+        async def gated_connect(c):
+            c.connected = True
+
+        monkeypatch.setattr(t, "gated_connect", gated_connect)
+        got = asyncio.run(t.poll_once(cli, [CHAT], {42: 5}, False))
+        assert cli.connected
+        assert [m.id for m in got] == [6]

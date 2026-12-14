@@ -30,6 +30,7 @@ import fcntl
 import io
 import ipaddress
 import json
+import logging
 import os
 import platform
 import random
@@ -261,7 +262,7 @@ def invocation() -> str:
     return base if default_account() == ACCOUNT else f"{base} --account {ACCOUNT}"
 
 
-VERSION = "0.11.0"
+VERSION = "0.11.1"
 
 #: Set while a command runs with --json, so `die` can answer in the same
 #: format: a caller parsing stdout must get an object, not an empty string.
@@ -3887,7 +3888,13 @@ class PollFailed:
 
 
 async def poll_once(cli, chats, last_ids: dict[int, int], incoming: bool) -> list:
-    """The messages each chat got after its entry in `last_ids`, oldest first; moves the marks."""
+    """The messages each chat got after its entry in `last_ids`, oldest first; moves the marks.
+
+    It connects again first when the client dropped: Telethon disconnects it
+    after a failure in its update loop, and auto_reconnect is off.
+    """
+    if not cli.is_connected():
+        await gated_connect(cli)
     fresh = []
     for chat in chats:
         msgs = await cli.get_messages(chat, min_id=last_ids[chat.id], limit=100)
@@ -3919,6 +3926,28 @@ async def poll_chats(cli, chats, last_ids: dict[int, int], queue: asyncio.Queue,
                 await queue.put(PollFailed(str(exc)))
                 return
         await asyncio.sleep(every)
+
+
+class UpdateLoopFailure(logging.Filter):
+    """Turns Telethon's "Fatal error handling updates" traceback into one line.
+
+    Telethon 1.x can fail in its own update loop after a connection reset
+    ("Called end_get_diff on an entry which was not getting diff for"). It logs
+    the whole traceback, which made a working listen look dead, and then
+    disconnects the client. listen and watch connect again and read the
+    history, so no message is lost: one line says so instead.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not record.getMessage().startswith("Fatal error handling updates"):
+            return True
+        exc = record.exc_info[1] if record.exc_info else None
+        reason = f"{type(exc).__name__}: {exc}" if exc else "no reason given"
+        print(f"  ! Telegram's update stream failed ({reason}); connecting again", file=sys.stderr, flush=True)
+        return False
+
+
+logging.getLogger("telethon.client.updates").addFilter(UpdateLoopFailure())
 
 
 #: How often a waiting listen/watch checks that its connection is still up.
