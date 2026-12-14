@@ -261,7 +261,7 @@ def invocation() -> str:
     return base if default_account() == ACCOUNT else f"{base} --account {ACCOUNT}"
 
 
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 
 #: Set while a command runs with --json, so `die` can answer in the same
 #: format: a caller parsing stdout must get an object, not an empty string.
@@ -3795,7 +3795,16 @@ async def cmd_listen(cli, args) -> None:
     it arrives. It stops after --count messages or --timeout seconds; under the
     MCP server it never waits longer than a minute unless told to, because a
     tool call cannot be interrupted.
+
+    Telegram's update stream alone is not enough to wait on: an update can be
+    lost across a reconnect, and Telethon's update loop can fail and drop what
+    it was applying. So for named chats it also reads each chat's history every
+    --poll seconds, and --after delivers what arrived before it started. When
+    --count is not reached by --timeout, it exits with LISTEN_TIMED_OUT, so a
+    caller cannot read a silent timeout as an answer.
     """
+    if args.after is not None and len(args.chat or []) != 1:
+        die("--after needs exactly one --chat: a message id belongs to one chat")
     chats = [await resolve(cli, ref) for ref in args.chat or []]
     for chat_id in sorted(tagged_ids(args.tag) or []):
         chats.append(await resolve(cli, str(chat_id)))
@@ -3810,15 +3819,27 @@ async def cmd_listen(cli, args) -> None:
 
     builder = events.NewMessage(chats=chats or None, incoming=True if args.incoming else None)
     cli.add_event_handler(on_message, builder)
+    poller = None
+    if chats and args.poll > 0:
+        last_ids = {}
+        for chat in chats:
+            if args.after is not None:
+                last_ids[chat.id] = args.after
+            else:
+                latest = await cli.get_messages(chat, limit=1)
+                last_ids[chat.id] = latest[0].id if latest else 0
+        poller = asyncio.create_task(poll_chats(cli, chats, last_ids, queue, args.poll, args.incoming))
     say(
         args,
         f"listening on {', '.join(label(c) for c in chats) or 'every chat'}"
         + (f" for {timeout}s" if timeout else "")
-        + (f", up to {args.count} message(s)" if args.count else ""),
+        + (f", up to {args.count} message(s)" if args.count else "")
+        + (f", reading the history every {args.poll}s" if poller else ""),
     )
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout if timeout else None
     seen = 0
+    delivered: set[tuple[int, int]] = set()
     try:
         while args.count is None or seen < args.count:
             wait = None if deadline is None else deadline - loop.time()
@@ -3828,6 +3849,11 @@ async def cmd_listen(cli, args) -> None:
                 msg = await next_message(cli, queue, wait)
             except TimeoutError:
                 break
+            if isinstance(msg, PollFailed):
+                die(f"listen: reading the history failed {POLL_FAILURES} times in a row: {msg.reason}")
+            if (msg.chat_id, msg.id) in delivered:
+                continue
+            delivered.add((msg.chat_id, msg.id))
             chat = await msg.get_chat()
             row = {**msg_row(msg, me.id), "chat": label(chat), "chat_id": getattr(chat, "id", None)}
             seen += 1
@@ -3838,7 +3864,61 @@ async def cmd_listen(cli, args) -> None:
                 print(f"    {row['text']}", flush=True)
     finally:
         cli.remove_event_handler(on_message, builder)
+        if poller:
+            poller.cancel()
     say(args, f"-- {seen} message(s)")
+    if args.count is not None and seen < args.count and not IN_MCP:
+        print(f"listen: timed out with {seen} of {args.count} message(s)", file=sys.stderr, flush=True)
+        raise SystemExit(LISTEN_TIMED_OUT)
+
+
+#: The exit status of a listen whose --timeout ran out before --count messages came.
+LISTEN_TIMED_OUT = 3
+
+#: How many history reads in a row may fail before listen gives up loudly.
+POLL_FAILURES = 10
+
+
+class PollFailed:
+    """Put on listen's queue when the history cannot be read any more."""
+
+    def __init__(self, reason: str):
+        self.reason = reason
+
+
+async def poll_once(cli, chats, last_ids: dict[int, int], incoming: bool) -> list:
+    """The messages each chat got after its entry in `last_ids`, oldest first; moves the marks."""
+    fresh = []
+    for chat in chats:
+        msgs = await cli.get_messages(chat, min_id=last_ids[chat.id], limit=100)
+        for msg in sorted(msgs, key=lambda m: m.id):
+            last_ids[chat.id] = max(last_ids[chat.id], msg.id)
+            if incoming and getattr(msg, "out", False):
+                continue
+            fresh.append(msg)
+    return fresh
+
+
+async def poll_chats(cli, chats, last_ids: dict[int, int], queue: asyncio.Queue, every: float, incoming: bool) -> None:
+    """Read the chats' history now and every `every` seconds, queueing what is new.
+
+    A failed read is printed and tried again; after POLL_FAILURES in a row it
+    queues a PollFailed, so listen stops with an error instead of waiting on a
+    check that no longer runs.
+    """
+    failures = 0
+    while True:
+        try:
+            for msg in await poll_once(cli, chats, last_ids, incoming):
+                await queue.put(msg)
+            failures = 0
+        except (errors.RPCError, OSError, ConnectionError, ValueError) as exc:
+            failures += 1
+            print(f"  ! listen: reading the history failed ({failures}): {exc}", file=sys.stderr, flush=True)
+            if failures >= POLL_FAILURES:
+                await queue.put(PollFailed(str(exc)))
+                return
+        await asyncio.sleep(every)
 
 
 #: How often a waiting listen/watch checks that its connection is still up.
@@ -5359,7 +5439,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--tag", action="append", help="only chats with this ELBoT tag; repeatable")
     sp.add_argument("--incoming", action="store_true", help="ignore messages you send yourself")
     sp.add_argument("--count", type=int, help="stop after this many messages")
-    sp.add_argument("--timeout", type=int, help="stop after this many seconds")
+    sp.add_argument("--timeout", type=int, help="stop after this many seconds; exits 3 if --count was not reached")
+    sp.add_argument(
+        "--after", type=int, help="also print what came after this message id (one --chat only), e.g. your last send"
+    )
+    sp.add_argument(
+        "--poll",
+        type=float,
+        default=30,
+        help="also read the named chats' history every N seconds, in case an update is lost (0 turns it off)",
+    )
     sp.set_defaults(fn=cmd_listen, cache="listen")
 
     sp = sub.add_parser("export", help="save a whole conversation to JSON Lines or Markdown")

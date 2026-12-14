@@ -91,6 +91,12 @@ Every command takes `--json`. A read prints its rows; a write prints its plan (`
 
 `listen` looks forward instead of back: it prints each new message as it arrives (one JSON object per line under `--json`) and stops after `--count` messages or `--timeout` seconds — the way for an agent to wait for the answer to a question it just asked. Under `mcp` it never waits longer than a minute unless told to.
 
+Telegram's update stream alone is not a safe thing to wait on: an update can be lost across a reconnect, and Telethon's update loop can fail and drop what it was applying. So for the chats named with `--chat` or `--tag`, `listen` also reads their history every `--poll` seconds (30 by default, 0 turns it off), and a message is printed once whichever way it came. `--after <message id>` (one chat only) also prints what arrived after that message, so an answer that came between your send and the start of `listen` is not missed. When `--count` messages did not come before `--timeout`, it exits with status 3; ten failed history reads in a row stop it with status 1. A caller can therefore tell an answer, a timeout and a failure apart:
+
+```bash
+uv run topoli_user.py listen --chat alireza --incoming --after 1069513 --count 1 --timeout 14400 --json
+```
+
 **Prompts and resources.** Besides the tools, the server offers MCP *prompts* — `triage` (everything unread and the mentions, sorted by what needs you, with replies proposed as drafts), `reply` (read a thread, show typing, draft an answer in your voice for approval), `summarize`, `waiting` (who is waiting on you) and `remind` — which clients show as slash commands. Its *resources* are what an agent can read without calling a tool: `telegram://unread`, `telegram://mentions`, `telegram://drafts`, `telegram://tags`, `telegram://aliases`, `telegram://reminders`, `telegram://me`, and the templates `telegram://chat/{chat}`, `telegram://chat/{chat}/info` and `telegram://tag/{tag}/unread`.
 
 **Typing while it thinks.** `typing --chat X` shows "typing…" in a chat. Under `mcp` it runs in the background and returns at once, so an agent calls it when it starts on a reply and the other side sees it typing while the agent reads the thread and writes; a `send`, `send-file`, `poll` or `draft` to that chat stops it, as do `--stop` and `--seconds` (30 by default). `--action` shows recording a voice note, choosing a sticker and so on instead.
