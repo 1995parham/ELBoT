@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --quiet --script
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["telethon>=1.41", "python-socks[asyncio]>=2.4", "qrcode>=8.0"]
+# dependencies = ["telethon>=1.46", "python-socks[asyncio]>=2.4", "qrcode>=8.0"]
 # ///
 """Automated Topoli — user-account mode (MTProto via Telethon).
 
