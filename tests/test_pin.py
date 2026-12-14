@@ -186,6 +186,20 @@ def test_pin_ip_accept_refuses_while_the_key_is_in_use(pinned, monkeypatch):
     assert the_pin()["ip"] == "203.0.113.7"
 
 
+def test_pin_ip_accept_on_the_same_address_forgets_a_stale_location(pinned):
+    # After a move the first connection can record where Telegram still placed the
+    # old address; the next one then disconnects with "accept the new place".
+    t.write_pin("203.0.113.7", "Vienna, Austria", "2026-01-01T00:00:00+00:00")
+    with pytest.raises(SystemExit):
+        asyncio.run(t.gated_connect(FakeClient("London, United Kingdom")))
+    asyncio.run(t.cmd_pin_ip(None, _accept()))
+    assert the_pin() == {"ip": "203.0.113.7", "location": None, "pinned": "2026-01-01T00:00:00+00:00"}
+    cli = FakeClient("London, United Kingdom")
+    asyncio.run(t.gated_connect(cli))
+    assert cli.is_connected()
+    assert the_pin()["location"] == "London, United Kingdom"
+
+
 def test_pin_ip_json(pinned, capsys):
     t.write_pin("203.0.113.7", "London, United Kingdom")
     a = args()

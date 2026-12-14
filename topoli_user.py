@@ -5002,7 +5002,15 @@ async def cmd_pin_ip(cli, args) -> None:  # offline: it must work exactly when c
             "Stop them first, or pass --force if you are sure they are gone."
         )
     if pin and pin["ip"] == current:
-        result(args, {**data, "changed": False}, f"{ACCOUNT}: already pinned to {current}")
+        if not pin.get("location"):
+            result(args, {**data, "changed": False}, f"{ACCOUNT}: already pinned to {current}")
+            return
+        # Same address, but Telegram may place it elsewhere than the pin says: right
+        # after a move, the first connection can record the location Telegram still
+        # had for the old address. Accepting clears it; the next connection relearns it.
+        new = write_pin(current, None, pin.get("pinned"))
+        text = f"{ACCOUNT}: kept {current}, forgot the location {pin['location']}; the next connection relearns it"
+        result(args, {**data, "changed": True, "pinned": new}, text)
         return
     new = write_pin(current)  # the location is filled in by the next connection
     old = pin["ip"] if pin else "(none)"
