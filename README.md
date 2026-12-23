@@ -21,7 +21,15 @@ It is built to be driven by an AI agent as much as by a person: every command is
 
 `topoli_user.py` is one file that declares its dependencies inline (PEP 723), so [uv](https://docs.astral.sh/uv/) runs it with no venv to manage. It needs Python 3.14, which uv fetches on its own.
 
-1. Create an app at <https://my.telegram.org> → API development tools, and store its id and hash:
+1. Download the [latest release](https://github.com/1995parham/ELBoT/releases/latest) into a folder of its own, because the login and the settings are kept beside the script. It already carries ELBoT's own Telegram application, so there is nothing to register:
+
+    ```bash
+    mkdir -p ~/elbot && cd ~/elbot
+    curl -fLO https://github.com/1995parham/ELBoT/releases/latest/download/topoli_user.py
+    gh attestation verify topoli_user.py --repo 1995parham/ELBoT    # optional: this repository's workflow built it
+    ```
+
+    A clone of the repository has no application. There, or to use your own, create one at <https://my.telegram.org> → API development tools and store its id and hash, which win over the release's:
 
     ```bash
     uv run topoli_user.py setup --api-id 123456 --api-hash 0123456789abcdef0123456789abcdef --phone +34XXXXXXXXX
@@ -216,7 +224,7 @@ Every write is a **dry run** until you add `--yes`; it prints the resolved recip
 This repository is public and holds **code only**. Every credential lives outside it and is loaded at runtime:
 
 - `<account>.authkey` (or `TOPOLI_SESSION_STRING` for the default account) — the Telethon session. This is a full-account bearer credential: whoever holds it is logged in as the user, with no 2FA re-prompt. Revoke it from Telegram → Settings → Devices, or with `sessions --terminate`.
-- `api.json`, `api-<account>.json` / `TOPOLI_API_ID` + `TOPOLI_API_HASH` — the app credentials from <https://my.telegram.org>, phones and device names.
+- `api.json`, `api-<account>.json` / `TOPOLI_API_ID` + `TOPOLI_API_HASH` — the app credentials from <https://my.telegram.org>, phones and device names. An official release has ELBoT's own id and hash filled in by the release workflow; anyone can read them in the file, as in any Telegram client, and they identify the application without logging anyone in.
 - `aliases*.json`, `tags*.json`, `watch.json` — not secrets, but they name the real people you talk to.
 
 `.gitignore` blocks all of them, and the `*.session` caches, so none can be committed by accident. Keep them in a private repository beside the script: copy the code in from here (`git ls-files` lists exactly what to copy), never the other way.
@@ -231,5 +239,14 @@ just fix                   # mend what ruff can
 ```
 
 `ruff` lints and checks formatting, `ty` type-checks, and `pytest` needs no network: it covers the code whose bugs would be silent or would reach the wrong person — message formatting (UTF-16 entity offsets, which fail silently across emoji and Persian), chat resolution and the alias book, account selection and key isolation, the MCP tool schema and the JSON-RPC round trip, prompts and resources, the watcher's rule matching, tags, durations and polls. All of it runs in CI on every push and pull request. The project targets Python 3.14, so it leans on what that release added — annotations are lazy by default (PEP 649), and `except` takes an unparenthesised list of exception types (PEP 758).
+
+### Releasing
+
+A pushed tag `v<version>` runs `.github/workflows/release.yml`: it tests, checks that the tag matches `VERSION` in `topoli_user.py` and `version` in `pyproject.toml`, fills the application credentials into a copy of the script, attests it and publishes it as a GitHub release. The credentials come from two repository secrets, set once; each command asks for the value:
+
+```bash
+gh secret set TOPOLI_API_ID
+gh secret set TOPOLI_API_HASH
+```
 
 Telethon's development moved off GitHub in February 2026: <https://github.com/LonamiWebs/Telethon> is archived and read-only, and the live repository is now <https://codeberg.org/Lonami/Telethon>. The PyPI package name is unchanged, so nothing here depends on the move beyond the link.

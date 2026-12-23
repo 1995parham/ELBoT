@@ -162,7 +162,7 @@ STATE_DIR = Path(os.environ.get("TOPOLI_STATE_DIR", Path.home() / ".local/state/
 
 # api_id/api_hash identify the *application*, not the account: they cannot log
 # anyone in without the phone, the code and the 2FA password, so they live in
-# the repo and travel to every machine.
+# api.json beside the script and travel with it to every machine.
 REPO_CONFIG = SKILL_DIR / "api.json"
 ACCOUNT_CONFIG = SKILL_DIR / "api-topoli.json"  # re-pointed by set_account
 CONFIG_FILE = STATE_DIR / "user.json"
@@ -322,10 +322,20 @@ def save_aliases(rows: dict, local: bool) -> Path:
     return path
 
 
+# The application credentials of an official release. Always empty in the
+# repository: the release workflow fills them in, in the file it publishes, from
+# the GitHub secrets (.github/scripts/release.py matches these two lines).
+RELEASE_API_ID = ""
+RELEASE_API_HASH = ""
+
+
 def credentials() -> tuple[int, str]:
+    """The application's id and hash: the environment, then api.json, then the release's own."""
     cfg = load_config()
     api_id = os.environ.get("TOPOLI_API_ID") or cfg.get("api_id")
     api_hash = os.environ.get("TOPOLI_API_HASH") or cfg.get("api_hash")
+    if not api_id and not api_hash:  # a pair: never one half from here and one from there
+        api_id, api_hash = RELEASE_API_ID, RELEASE_API_HASH
     if not api_id or not api_hash:
         die(
             "no api_id/api_hash. Get them from https://my.telegram.org → API "
