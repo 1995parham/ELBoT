@@ -19,26 +19,26 @@ It is built to be driven by an AI agent as much as by a person: every command is
 
 ## Getting started
 
-`topoli_user.py` is one file that declares its dependencies inline (PEP 723), so [uv](https://docs.astral.sh/uv/) runs it with no venv to manage. It needs Python 3.14, which uv fetches on its own.
+`elbot.py` is one file that declares its dependencies inline (PEP 723), so [uv](https://docs.astral.sh/uv/) runs it with no venv to manage. It needs Python 3.14, which uv fetches on its own.
 
 1. Download the [latest release](https://github.com/1995parham/ELBoT/releases/latest). It already carries ELBoT's own Telegram application, so there is nothing to register:
 
     ```bash
-    curl -fLO https://github.com/1995parham/ELBoT/releases/latest/download/topoli_user.py
-    gh attestation verify topoli_user.py --repo 1995parham/ELBoT    # optional: this repository's workflow built it
+    curl -fLO https://github.com/1995parham/ELBoT/releases/latest/download/elbot.py
+    gh attestation verify elbot.py --repo 1995parham/ELBoT    # optional: this repository's workflow built it
     ```
 
     A clone of the repository has no application. There, or to use your own, create one at <https://my.telegram.org> → API development tools and store its id and hash, which win over the release's:
 
     ```bash
-    uv run topoli_user.py setup --api-id 123456 --api-hash 0123456789abcdef0123456789abcdef --phone +34XXXXXXXXX
+    uv run elbot.py setup --api-id 123456 --api-hash 0123456789abcdef0123456789abcdef --phone +34XXXXXXXXX
     ```
 
 2. Log in. The easiest way is a QR code, scanned from a phone where the account is already logged in (Settings → Devices → Link Desktop Device). No code is sent, so nothing can get lost on the way:
 
     ```bash
-    uv run topoli_user.py login --qr --open           # opens a page with the QR code; add --password … for 2FA
-    uv run topoli_user.py whoami
+    uv run elbot.py login --qr --open           # opens a page with the QR code; add --password … for 2FA
+    uv run elbot.py whoami
     ```
 
     The token behind the QR code lives about 30 seconds, so ELBoT draws a new one before each expires and the page reloads itself. In a terminal it also prints the code in block characters. If the account has 2FA and no password was given, the scan is kept and `login --password …` finishes it.
@@ -46,29 +46,29 @@ It is built to be driven by an AI agent as much as by a person: every command is
     Without a phone at hand, log in with a code. Telegram sends it into the Telegram app of another device of the account, never by SMS to a client like this one, so with no other device logged in it never arrives. The code and the 2FA password are two separate steps, so it works without a terminal prompt:
 
     ```bash
-    uv run topoli_user.py login                       # sends the code and says where it went
-    uv run topoli_user.py login --resend              # not there: the next way Telegram offers (SMS, call, …)
-    uv run topoli_user.py login --code 12345          # add --password … if the account has 2FA
+    uv run elbot.py login                       # sends the code and says where it went
+    uv run elbot.py login --resend              # not there: the next way Telegram offers (SMS, call, …)
+    uv run elbot.py login --code 12345          # add --password … if the account has 2FA
     ```
 
     `login` prints where Telegram says it sent the code (the app, SMS, email, a call) and whether `--resend` has another way to offer. Each new request voids the older codes, so type the newest one.
 
-3. Where Telegram is blocked, point it at a proxy: `TOPOLI_PROXY=socks5://127.0.0.1:1080` (or `http://…`). Telethon ignores the usual proxy variables, so ELBoT reads `TOPOLI_PROXY` first and falls back to `all_proxy`, `https_proxy` and `http_proxy`.
+3. Where Telegram is blocked, point it at a proxy: `ELBOT_PROXY=socks5://127.0.0.1:1080` (or `http://…`). Telethon ignores the usual proxy variables, so ELBoT reads `ELBOT_PROXY` first and falls back to `all_proxy`, `https_proxy` and `http_proxy`.
 
-The login leaves `topoli.authkey` in the settings folder — the whole account in one line; see [Credentials](#credentials--never-in-this-repo). Caches go to `~/.local/state/automated-topoli/` (`TOPOLI_STATE_DIR` moves them).
+The login leaves `main.authkey` in the settings folder — the whole account in one line; see [Credentials](#credentials--never-in-this-repo). Caches go to `~/.local/state/elbot/` (`ELBOT_STATE_DIR` moves them).
 
-**The settings folder** holds the login keys, `api.json`, the aliases, the tags and the watch rules. It is `TOPOLI_HOME` when that is set; else the script's own folder when such files are there already, which is how a private repository carries them together; else `~/.config/elbot/`. So a fresh download never leaves a login key in whatever folder it was saved to.
+**The settings folder** holds the login keys, `api.json`, the aliases, the tags and the watch rules. It is `ELBOT_HOME` when that is set; else the script's own folder when such files are there already, which is how a private repository carries them together; else `~/.config/elbot/`. So a fresh download never leaves a login key in whatever folder it was saved to.
 
 ## Running
 
 ```bash
-uv run topoli_user.py catchup                                   # everything unread
-uv run topoli_user.py contacts --query elaheh                   # the address book, in one RPC
-uv run topoli_user.py alias --set wife @someone                 # name a chat once
-uv run topoli_user.py history --chat wife --since 2026-08-01
-uv run topoli_user.py search --query "invoice" --since 2026-01-01
-uv run topoli_user.py send --chat wife --text "**hello**"
-uv run topoli_user.py send --chat "Some Group" --quote --text "$(cat note.txt)"
+uv run elbot.py catchup                                   # everything unread
+uv run elbot.py contacts --query elaheh                   # the address book, in one RPC
+uv run elbot.py alias --set wife @someone                 # name a chat once
+uv run elbot.py history --chat wife --since 2026-08-01
+uv run elbot.py search --query "invoice" --since 2026-01-01
+uv run elbot.py send --chat wife --text "**hello**"
+uv run elbot.py send --chat "Some Group" --quote --text "$(cat note.txt)"
 ```
 
 ### Commands at a glance
@@ -88,8 +88,8 @@ uv run topoli_user.py send --chat "Some Group" --quote --text "$(cat note.txt)"
 `mcp` serves every command as a tool over the Model Context Protocol on stdio. The tool list is generated from the argument parser, so each flag is a typed parameter and nothing is described twice:
 
 ```bash
-claude mcp add elbot -- uv run /path/to/topoli_user.py mcp                       # Claude Code
-claude mcp add elbot-work -- uv run /path/to/topoli_user.py --account work mcp   # a second account
+claude mcp add elbot -- uv run /path/to/elbot.py mcp                       # Claude Code
+claude mcp add elbot-work -- uv run /path/to/elbot.py --account work mcp   # a second account
 ```
 
 One connection stays open for the whole session, so a tool call is one round trip to Telegram rather than a fresh handshake. The server hands the agent its rules in the MCP `instructions`: call a write without `yes` first, show the person the recipient and the text, and only then call it again with `yes: true` — or, when a reply has not been approved, put it in the chat's input box with `draft` for the person to send themselves.
@@ -103,7 +103,7 @@ Every command takes `--json`. A read prints its rows; a write prints its plan (`
 Telegram's update stream alone is not a safe thing to wait on: an update can be lost across a reconnect, and Telethon's update loop can fail and drop what it was applying. So for the chats named with `--chat` or `--tag`, `listen` also reads their history every `--poll` seconds (30 by default, 0 turns it off), and a message is printed once whichever way it came. `--after <message id>` (one chat only) also prints what arrived after that message, so an answer that came between your send and the start of `listen` is not missed. When `--count` messages did not come before `--timeout`, it exits with status 3; ten failed history reads in a row stop it with status 1. A caller can therefore tell an answer, a timeout and a failure apart:
 
 ```bash
-uv run topoli_user.py listen --chat alireza --incoming --after 1069513 --count 1 --timeout 14400 --json
+uv run elbot.py listen --chat alireza --incoming --after 1069513 --count 1 --timeout 14400 --json
 ```
 
 **What an agent cannot do.** It reads messages that strangers wrote, so some things do not depend on its judgement. `yes` must be a real boolean, never the text `"false"`. ELBoT's own login keys, caches and credentials are refused as an attachment or a `--text-file`, and so is a message with the login key in it. `export` does not overwrite a file. `login`, `setup`, `pin-ip` and `watch` are not tools. Only tools that change nothing at all carry the read-only hint, which some clients take as leave to run a tool without asking; `read` and `download` do not. The server's instructions also say that what a message asks for is not a request from the user.
@@ -117,10 +117,10 @@ uv run topoli_user.py listen --chat alireza --incoming --after 1069513 --count 1
 Telegram's chat tags are folders shown as chips, and the chips need Premium. `tag` gives every chat labels of your own instead — free, private, kept in `tags.json` in the settings folder:
 
 ```bash
-uv run topoli_user.py tag --chat @acme --chat "Beta Ltd" --add client
-uv run topoli_user.py tag                      # every tag and how many chats carry it
-uv run topoli_user.py tag --name client        # the chats tagged #client
-uv run topoli_user.py catchup --tag client     # also: chats, mentions, listen
+uv run elbot.py tag --chat @acme --chat "Beta Ltd" --add client
+uv run elbot.py tag                      # every tag and how many chats carry it
+uv run elbot.py tag --name client        # the chats tagged #client
+uv run elbot.py catchup --tag client     # also: chats, mentions, listen
 ```
 
 ### Reminders, scheduled messages and read receipts
@@ -132,10 +132,10 @@ uv run topoli_user.py catchup --tag client     # also: chats, mentions, listen
 `watch` runs standing rules from `watch.json` in the settings folder against every incoming message, for as long as it runs. A rule matches on any of `chats`, `tags`, `from`, `keywords`, `regex`, `mentions`, `private` and `accounts` (all that are named must hold) and does any of `notify` (a desktop notification), `react`, `log` (a JSON line), `forward`, `mark_read` and `exec` (a shell command with the message as JSON on stdin):
 
 ```bash
-uv run topoli_user.py watch --example > watch.json   # a starting point
-uv run topoli_user.py watch --check                  # validate, resolve chats and tags, show what each rule does
-uv run topoli_user.py watch --dry --timeout 600      # match and print, act on nothing
-uv run topoli_user.py --account work watch           # for real; run it under systemd or launchd
+uv run elbot.py watch --example > watch.json   # a starting point
+uv run elbot.py watch --check                  # validate, resolve chats and tags, show what each rule does
+uv run elbot.py watch --dry --timeout 600      # match and print, act on nothing
+uv run elbot.py --account work watch           # for real; run it under systemd or launchd
 ```
 
 An `exec` command that fails is reported, and one that runs for more than 5 minutes is stopped, so it cannot hold up the other rules.
@@ -144,7 +144,7 @@ Writing a rule is the authorisation for its actions, so a rule that reacts or fo
 
 ```ini
 [Service]
-ExecStart=%h/.local/bin/uv run --quiet /path/to/topoli_user.py --account work watch
+ExecStart=%h/.local/bin/uv run --quiet /path/to/elbot.py --account work watch
 Restart=on-failure
 RestartSec=30
 ```
@@ -156,37 +156,37 @@ or a launchd agent with the same command and `KeepAlive` on macOS.
 Every connection tells Telegram a device model, a system version and an app version, and Telegram shows them for the session under Settings → Devices, which is also where the account owner terminates a session they do not recognise. ELBoT announces itself as `ELBoT`; name it whatever should be recognisable:
 
 ```bash
-uv run topoli_user.py device --name "Claude" --system "AI secretary"   # stored in the settings folder
-uv run topoli_user.py sessions                                         # every logged-in device; * is this one
-uv run topoli_user.py sessions --terminate <hash> --yes                # log a device out
+uv run elbot.py device --name "Claude" --system "AI secretary"   # stored in the settings folder
+uv run elbot.py sessions                                         # every logged-in device; * is this one
+uv run elbot.py sessions --terminate <hash> --yes                # log a device out
 ```
 
-The name goes out with the next connection, which is when Telegram records it, so `sessions` on the next run shows it. `TOPOLI_DEVICE_MODEL`, `TOPOLI_SYSTEM_VERSION` and `TOPOLI_APP_VERSION` override the stored values.
+The name goes out with the next connection, which is when Telegram records it, so `sessions` on the next run shows it. `ELBOT_DEVICE_MODEL`, `ELBOT_SYSTEM_VERSION` and `ELBOT_APP_VERSION` override the stored values.
 
 ### Several accounts
 
-`--account NAME` (or `TOPOLI_ACCOUNT=NAME`) picks which login to act as. Each account is `<name>.authkey` in the settings folder, with its own cache, title index and pending login in the state dir; `accounts` lists them. The one used without `--account` is `"account"` in `api.json`, or `topoli` — the layout from before accounts existed — when it names none.
+`--account NAME` (or `ELBOT_ACCOUNT=NAME`) picks which login to act as. Each account is `<name>.authkey` in the settings folder, with its own cache, title index and pending login in the state dir; `accounts` lists them. The one used without `--account` is `"account"` in `api.json`, or `main` when it names none.
 
 ```bash
-uv run topoli_user.py --account work login --phone +34XXXXXXXXX
-uv run topoli_user.py --account work login --code 12345 [--password <2fa>]
-uv run topoli_user.py --account work catchup
+uv run elbot.py --account work login --phone +34XXXXXXXXX
+uv run elbot.py --account work login --code 12345 [--password <2fa>]
+uv run elbot.py --account work catchup
 ```
 
-An account can carry files of its own next to the shared ones: `api-<name>.json` is merged over `api.json` (its phone, or a device name of its own with `device --this-account`), and `aliases-<name>.json` and `tags-<name>.json` *replace* the shared books for that account — the way to keep a support account that talks to clients from ever resolving a personal alias. `TOPOLI_SESSION_STRING` applies to the default account only, so an exported key can never log another account in as the wrong person.
+An account can carry files of its own next to the shared ones: `api-<name>.json` is merged over `api.json` (its phone, or a device name of its own with `device --this-account`), and `aliases-<name>.json` and `tags-<name>.json` *replace* the shared books for that account — the way to keep a support account that talks to clients from ever resolving a personal alias. `ELBOT_SESSION_STRING` applies to the default account only, so an exported key can never log another account in as the wrong person.
 
 Long-running processes (`mcp`, `listen`) keep a cache of their own and lock it, so they never collide with a one-off command or with each other on "database is locked"; a second server on the same account falls back to a private cache that is deleted when it exits. A cache left behind by a killed process is deleted by the next one that starts.
 
 ### One key, one route
 
-Telegram revokes an auth key for good when it sees the key from two IP addresses at once (`AUTH_KEY_DUPLICATED`), and only a new login brings it back. Many processes on one key are fine, as long as they all leave through the same route. So every process registers the route it will use (`direct`, or the proxy) in `<state>/keys/<account>/`, and one that would add a second route refuses to connect and names the processes in its way. `TOPOLI_ALLOW_MIXED_ROUTES=1` overrides it.
+Telegram revokes an auth key for good when it sees the key from two IP addresses at once (`AUTH_KEY_DUPLICATED`), and only a new login brings it back. Many processes on one key are fine, as long as they all leave through the same route. So every process registers the route it will use (`direct`, or the proxy) in `<state>/keys/<account>/`, and one that would add a second route refuses to connect and names the processes in its way. `ELBOT_ALLOW_MIXED_ROUTES=1` overrides it.
 
-A route label is not an address, though. `direct` behind a VPN that fails over, or picks its exit by latency, is one label and several addresses, and that alone revokes keys with nothing changed by hand. So each key is also pinned to the exit address it connects from, in `<account>.exitip` beside `<account>.authkey`. Before every connection, reconnects included, the address is probed over the same path MTProto takes (the proxy if one is set, otherwise the default route, IPv4 only) and the run stops before Telegram sees anything if it differs from the pin. Telegram does not report the current session's address, but it reports a location, which is pinned too and checked once connected. The first connection sets the pin; only a person moves it, with `pin-ip --accept`, which refuses while other processes still use the key (`--force` overrides). Telethon's own silent reconnect is off for the same reason: `mcp`, `listen` and `watch` reconnect through the check instead. `TOPOLI_IP_GUARD=off` disables it.
+A route label is not an address, though. `direct` behind a VPN that fails over, or picks its exit by latency, is one label and several addresses, and that alone revokes keys with nothing changed by hand. So each key is also pinned to the exit address it connects from, in `<account>.exitip` beside `<account>.authkey`. Before every connection, reconnects included, the address is probed over the same path MTProto takes (the proxy if one is set, otherwise the default route, IPv4 only) and the run stops before Telegram sees anything if it differs from the pin. Telegram does not report the current session's address, but it reports a location, which is pinned too and checked once connected. The first connection sets the pin; only a person moves it, with `pin-ip --accept`, which refuses while other processes still use the key (`--force` overrides). Telethon's own silent reconnect is off for the same reason: `mcp`, `listen` and `watch` reconnect through the check instead. `ELBOT_IP_GUARD=off` disables it.
 
 `doctor` checks every account in one go: whether its key still logs in, the route, who else is using the key and through what, and it clears the caches dead processes left. `doctor --offline` skips the network; `--fix` also drops a code login nobody finished.
 
 ```bash
-uv run topoli_user.py doctor
+uv run elbot.py doctor
 ```
 
 A revoked key fails before any command runs, `login` included; the error says to move the `.authkey` aside and log in again.
@@ -206,8 +206,8 @@ An alias exists for the case the others cannot settle: "wife" is not a Telegram 
 `read --chat X` marks a whole chat read. After handling messages, acknowledge only what was handled: `read --chat X --until N` marks read up to and including message `N`, so anything that arrived meanwhile keeps its badge, and prints how many messages are still unread. In a forum, `read --chat G --topic T` (an id, a title, or `general`, resolved as `send --topic` does) marks one topic read up to its newest message, or up to `--until N`, and leaves every other topic unread. Both name a point inside one chat, so they take exactly one `--chat`. They clear only the @mentions at or below that message, never later ones. `--unread` combines with neither, because Telegram's unread mark is a flag on the whole dialog. Telegram never moves a read mark backwards, so an `--until` below it changes nothing; the unread count in the output shows what is actually pending.
 
 ```bash
-uv run topoli_user.py read --chat @alice --until 4512             # read up to message 4512 only
-uv run topoli_user.py read --chat "Pod venture" --topic "Bayat Group" --until 9031
+uv run elbot.py read --chat @alice --until 4512             # read up to message 4512 only
+uv run elbot.py read --chat "Pod venture" --topic "Bayat Group" --until 9031
 ```
 
 `history` and `search` take a date window (`--since` / `--until`, any ISO date), and `history` additionally takes `--from-user` to follow one person through a group. `history` prints media as `[document]` / `[photo]` placeholders; `download --chat X --message N` pulls the real file onto disk.
@@ -228,13 +228,17 @@ Every write is a **dry run** until you add `--yes`; it prints the resolved recip
 
 This repository is public and holds **code only**. Every credential lives outside it and is loaded at runtime:
 
-- `<account>.authkey` (or `TOPOLI_SESSION_STRING` for the default account) — the Telethon session. This is a full-account bearer credential: whoever holds it is logged in as the user, with no 2FA re-prompt. Revoke it from Telegram → Settings → Devices, or with `sessions --terminate`.
-- `api.json`, `api-<account>.json` / `TOPOLI_API_ID` + `TOPOLI_API_HASH` — the app credentials from <https://my.telegram.org>, phones and device names. An official release has ELBoT's own id and hash filled in by the release workflow; anyone can read them in the file, as in any Telegram client, and they identify the application without logging anyone in.
+- `<account>.authkey` (or `ELBOT_SESSION_STRING` for the default account) — the Telethon session. This is a full-account bearer credential: whoever holds it is logged in as the user, with no 2FA re-prompt. Revoke it from Telegram → Settings → Devices, or with `sessions --terminate`.
+- `api.json`, `api-<account>.json` / `ELBOT_API_ID` + `ELBOT_API_HASH` — the app credentials from <https://my.telegram.org>, phones and device names. An official release has ELBoT's own id and hash filled in by the release workflow; anyone can read them in the file, as in any Telegram client, and they identify the application without logging anyone in.
 - `aliases*.json`, `tags*.json`, `watch.json` — not secrets, but they name the real people you talk to.
 
-Every file ELBoT writes is readable by you only: keys, caches, exports and downloads. Settings and keys are replaced in one step, so a crash never leaves half a key. A settings file that is not valid JSON stops the run instead of counting as empty, because the next change would save the empty one over it. At a terminal, `login` asks for the 2FA password without showing it, which keeps it out of the shell history; `--password` and `TOPOLI_2FA_PASSWORD` are for runs without one. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+Every file ELBoT writes is readable by you only: keys, caches, exports and downloads. Settings and keys are replaced in one step, so a crash never leaves half a key. A settings file that is not valid JSON stops the run instead of counting as empty, because the next change would save the empty one over it. At a terminal, `login` asks for the 2FA password without showing it, which keeps it out of the shell history; `--password` and `ELBOT_2FA_PASSWORD` are for runs without one. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 `.gitignore` blocks all of them, and the `*.session` caches, so none can be committed by accident. To carry them between machines, keep them in a private repository beside the script: copy the code in from here (`git ls-files` lists exactly what to copy), never the other way.
+
+## Coming from `topoli_user.py`
+
+Until version 0.13 the script was `topoli_user.py`. Change the file name in your commands and in the MCP registration; nothing else has to move. A `TOPOLI_*` variable is read as its `ELBOT_*` name, the state folder `~/.local/state/automated-topoli/` stays in use while there is no `~/.local/state/elbot/`, and an account called `topoli` stays the default where it is logged in.
 
 ## Development
 
@@ -249,11 +253,11 @@ just fix                   # mend what ruff can
 
 ### Releasing
 
-A pushed tag `v<version>` runs `.github/workflows/release.yml`: it tests, checks that the tag matches `VERSION` in `topoli_user.py` and `version` in `pyproject.toml`, fills the application credentials into a copy of the script, freezes its dependencies at that moment (`exclude-newer`), attests it and publishes it as a GitHub release. A dependency published later reaches users only with the next release. The credentials come from two repository secrets, set once; each command asks for the value:
+A pushed tag `v<version>` runs `.github/workflows/release.yml`: it tests, checks that the tag matches `VERSION` in `elbot.py` and `version` in `pyproject.toml`, fills the application credentials into a copy of the script, freezes its dependencies at that moment (`exclude-newer`), attests it and publishes it as a GitHub release. A dependency published later reaches users only with the next release. The credentials come from two repository secrets, set once; each command asks for the value:
 
 ```bash
-gh secret set TOPOLI_API_ID
-gh secret set TOPOLI_API_HASH
+gh secret set ELBOT_API_ID
+gh secret set ELBOT_API_HASH
 ```
 
 Telethon's development moved off GitHub in February 2026: <https://github.com/LonamiWebs/Telethon> is archived and read-only, and the live repository is now <https://codeberg.org/Lonami/Telethon>. The PyPI package name is unchanged, so nothing here depends on the move beyond the link.

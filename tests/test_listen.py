@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 from telethon import errors
 
-import topoli_user as t
+import elbot as t
 
 
 def msg(id_: int, out: bool = False, chat_id: int = 42):

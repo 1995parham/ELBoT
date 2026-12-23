@@ -22,7 +22,7 @@ from telethon.tl.types import (
     PrivacyValueDisallowUsers,
 )
 
-import topoli_user as t
+import elbot as t
 
 
 class TestBirthday:

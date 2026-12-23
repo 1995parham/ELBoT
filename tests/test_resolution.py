@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 from telethon.tl.types import Chat, ChatPhotoEmpty
 
-import topoli_user as t
+import elbot as t
 
 
 def chat(id_: int, title: str) -> Chat:
@@ -135,30 +135,30 @@ class TestParseWhen:
 
 class TestProxy:
     def test_no_proxy_env_means_no_proxy(self, monkeypatch):
-        for var in ("TOPOLI_PROXY", "all_proxy", "https_proxy", "http_proxy"):
+        for var in ("ELBOT_PROXY", "all_proxy", "https_proxy", "http_proxy"):
             monkeypatch.delenv(var, raising=False)
         assert t.proxy() is None
 
     def test_socks5h_is_normalised_for_telethon(self, monkeypatch):
-        monkeypatch.setenv("TOPOLI_PROXY", "socks5h://127.0.0.1:1080")
+        monkeypatch.setenv("ELBOT_PROXY", "socks5h://127.0.0.1:1080")
         assert t.proxy() == ("socks5", "127.0.0.1", 1080)
 
     def test_a_bare_host_port_is_assumed_http(self, monkeypatch):
-        monkeypatch.setenv("TOPOLI_PROXY", "gpx.caffex.ir:8084")
+        monkeypatch.setenv("ELBOT_PROXY", "gpx.caffex.ir:8084")
         assert t.proxy() == ("http", "gpx.caffex.ir", 8084)
 
-    def test_topoli_proxy_beats_the_ambient_vars(self, monkeypatch):
+    def test_elbot_proxy_beats_the_ambient_vars(self, monkeypatch):
         monkeypatch.setenv("all_proxy", "http://wrong:1")
-        monkeypatch.setenv("TOPOLI_PROXY", "http://right:2")
+        monkeypatch.setenv("ELBOT_PROXY", "http://right:2")
         assert t.proxy() == ("http", "right", 2)
 
     def test_an_unsupported_scheme_exits(self, monkeypatch):
-        monkeypatch.setenv("TOPOLI_PROXY", "ftp://host:21")
+        monkeypatch.setenv("ELBOT_PROXY", "ftp://host:21")
         with pytest.raises(SystemExit):
             t.proxy()
 
     def test_a_port_less_proxy_exits(self, monkeypatch):
-        monkeypatch.setenv("TOPOLI_PROXY", "http://host")
+        monkeypatch.setenv("ELBOT_PROXY", "http://host")
         with pytest.raises(SystemExit):
             t.proxy()
 

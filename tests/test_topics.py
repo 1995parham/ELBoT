@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 from telethon.tl.types import Channel, ChatPhotoEmpty
 
-import topoli_user as t
+import elbot as t
 
 
 def topic(id_: int, title: str, **kw) -> dict:

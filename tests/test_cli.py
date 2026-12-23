@@ -7,7 +7,7 @@ build_parser otherwise only shows up when someone runs that one command.
 
 import pytest
 
-import topoli_user as t
+import elbot as t
 
 WRITES = [
     "send",

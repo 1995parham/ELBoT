@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-import topoli_user as t
+import elbot as t
 
 
 @pytest.fixture
@@ -100,12 +100,12 @@ class TestLoadRules:
     def test_the_example_is_valid(self, tmp_path):
         path = tmp_path / "watch.json"
         path.write_text(json.dumps(t.WATCH_EXAMPLE))
-        t.set_account("parham")
+        t.set_account("main")
         try:
             names = [r["name"] for r in t.load_rules(path)]
         finally:
             t.set_account(None)
-        assert "family" in names and "iranian account to main" not in names
+        assert "family" in names and "work account to a file" not in names
 
     @pytest.mark.parametrize(
         "rule",

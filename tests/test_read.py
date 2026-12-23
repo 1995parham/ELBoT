@@ -23,7 +23,7 @@ from telethon.tl.functions.messages import (
 )
 from telethon.tl.types import Channel, ChatPhotoEmpty, User
 
-import topoli_user as t
+import elbot as t
 
 
 def forum() -> Channel:

@@ -12,7 +12,7 @@ from telethon.tl.functions.channels import EditPhotoRequest
 from telethon.tl.functions.messages import EditChatPhotoRequest
 from telethon.tl.types import Channel, Chat, ChatPhotoEmpty, InputChatPhotoEmpty, User
 
-import topoli_user as t
+import elbot as t
 
 
 def a_chat() -> Chat:

@@ -16,7 +16,7 @@ from telethon.tl.types import (
     MessageEntitySpoiler,
 )
 
-import topoli_user as t
+import elbot as t
 
 
 class TestUtf16Len:

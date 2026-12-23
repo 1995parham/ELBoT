@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import topoli_user as t
+import elbot as t
 
 
 def message(msg_id, name=None, size=3, ext=".jpg"):

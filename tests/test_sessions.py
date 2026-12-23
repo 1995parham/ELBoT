@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 from telethon.tl.functions.account import GetAuthorizationsRequest, ResetAuthorizationRequest
 
-import topoli_user as t
+import elbot as t
 
 BIG = 8049336894741886864  # rounds to 8049336894741887000 as a double
 

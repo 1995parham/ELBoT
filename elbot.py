@@ -3,21 +3,21 @@
 # requires-python = ">=3.14"
 # dependencies = ["telethon>=1.46", "python-socks[asyncio]>=2.4", "qrcode>=8.0"]
 # ///
-"""Automated Topoli — user-account mode (MTProto via Telethon).
+"""ELBoT — a Telegram secretary that logs in as you (MTProto via Telethon).
 
 The Telegram Bot API only ever lets a bot receive an event stream: it cannot
 read history, and it must be listening when a message arrives. This logs in as
-Parham's own account over MTProto, the same protocol the desktop client speaks,
+the user's own account over MTProto, the same protocol the desktop client speaks,
 so it can read any chat backwards and send as him — with no poller and no
 server.
 
 The price is the auth key. It is a bearer credential for the whole account that
-does not re-prompt for 2FA: whoever holds it is logged in as Parham, and git
+does not re-prompt for 2FA: whoever holds it is logged in as the user, and git
 history would keep it forever. It therefore lives outside this repository —
-`TOPOLI_SESSION_STRING`, or a `*.authkey` file that `.gitignore` blocks — in a
+`ELBOT_SESSION_STRING`, or a `*.authkey` file that `.gitignore` blocks — in a
 private store alongside `api.json`.
 
-Dependencies are declared inline (PEP 723): `uv run topoli_user.py ...` installs
+Dependencies are declared inline (PEP 723): `uv run elbot.py ...` installs
 telethon on first use and needs no venv of its own.
 """
 
@@ -43,7 +43,7 @@ import struct
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, MutableMapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NoReturn
@@ -157,25 +157,43 @@ try:
 except ImportError:  # pragma: no cover - guidance beats a traceback
     sys.exit(
         "telethon is missing. Run this script with uv so the inline dependency "
-        "is honoured:\n    uv run topoli_user.py <command>"
+        "is honoured:\n    uv run elbot.py <command>"
     )
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-STATE_DIR = Path(os.environ.get("TOPOLI_STATE_DIR", Path.home() / ".local/state/automated-topoli"))
+
+
+# Until 0.13 this was `topoli_user.py`, and its names said so. What was set up
+# under the old ones keeps working: the variables here, the state folder just
+# below, and the login of the default account in default_account().
+def adopt_old_variables(env: MutableMapping[str, str]) -> None:
+    """Read every TOPOLI_* variable as its ELBOT_* name, which wins when both are set."""
+    for name in [n for n in env if n.startswith("TOPOLI_")]:
+        env.setdefault(f"ELBOT_{name.removeprefix('TOPOLI_')}", env[name])
+
+
+def state_dir(home: Path) -> Path:
+    """~/.local/state/elbot, or the folder's old name where only that one exists."""
+    new, old = home / ".local/state/elbot", home / ".local/state/automated-topoli"
+    return old if old.is_dir() and not new.is_dir() else new
+
+
+adopt_old_variables(os.environ)
+STATE_DIR = Path(os.environ.get("ELBOT_STATE_DIR") or state_dir(Path.home()))
 
 #: What marks a folder as already holding somebody's logins and settings.
 OWN_FILES = ("*.authkey", "*.exitip", "api.json", "api-*.json", "aliases*.json", "tags*.json", "watch.json")
 
 
 def config_dir(script_dir: Path = SCRIPT_DIR) -> Path:
-    """Where the login keys and settings live: TOPOLI_HOME, else beside the script, else ~/.config/elbot.
+    """Where the login keys and settings live: ELBOT_HOME, else beside the script, else ~/.config/elbot.
 
     Beside the script counts only when something is there already: a private
     repository that carries both keeps working, and a fresh download does not
     leave the key to an account in whatever folder it was saved to, which may
     be a git repository about to be pushed.
     """
-    if named := os.environ.get("TOPOLI_HOME"):
+    if named := os.environ.get("ELBOT_HOME"):
         return Path(named).expanduser()
     if any(any(script_dir.glob(pattern)) for pattern in OWN_FILES):
         return script_dir
@@ -188,7 +206,7 @@ CONFIG_DIR = config_dir()
 # anyone in without the phone, the code and the 2FA password, so they live in
 # api.json in CONFIG_DIR and may travel with a private repo to every machine.
 REPO_CONFIG = CONFIG_DIR / "api.json"
-ACCOUNT_CONFIG = CONFIG_DIR / "api-topoli.json"  # re-pointed by set_account
+ACCOUNT_CONFIG = CONFIG_DIR / "api-main.json"  # re-pointed by set_account
 CONFIG_FILE = STATE_DIR / "user.json"
 INDEX_FILE = STATE_DIR / "chat-index.json"  # cached title->id map for fast resolve
 PENDING = STATE_DIR / "login-pending.json"
@@ -203,22 +221,22 @@ ALIAS_LOCAL = STATE_DIR / "aliases.json"
 
 # The credential is split from the cache, and neither is committed here.
 #
-# `topoli.authkey` is a telethon session string: one stable ~350-byte line
+# `<account>.authkey` is a telethon session string: one stable ~350-byte line
 # holding the dc, its address and the auth key — everything, and only what, it
 # takes to be logged in. That one line is the whole login, which is exactly why
 # it is a password and why `.gitignore` blocks it.
 #
-# `topoli.session` is telethon's SQLite session — the same auth key plus a cache
+# `<account>.session` is telethon's SQLite session — the same auth key plus a cache
 # of entity access-hashes and per-chat pts counters. Telethon restamps every
 # cached entity with `int(time.time())` on every run, so keeping it under version
 # control rewrote ~141 identical rows in each diff for no information at all. It
 # is rebuilt from the authkey on demand and lives in the state directory instead,
 # where it can churn freely.
 #
-# TOPOLI_SESSION moves the cache; TOPOLI_SESSION_STRING supplies the credential
+# ELBOT_SESSION moves the cache; ELBOT_SESSION_STRING supplies the credential
 # straight from the environment, with no file on disk at all.
-SESSION = Path(os.environ.get("TOPOLI_SESSION", STATE_DIR / "topoli.session"))
-SESSION_STRING = CONFIG_DIR / "topoli.authkey"
+SESSION = Path(os.environ.get("ELBOT_SESSION", STATE_DIR / "main.session"))
+SESSION_STRING = CONFIG_DIR / "main.authkey"
 
 # --------------------------------------------------------------------------
 # accounts — one auth key per Telegram account, side by side
@@ -232,9 +250,10 @@ SESSION_STRING = CONFIG_DIR / "topoli.authkey"
 # reach the other may not.
 #
 # Which account runs without --account is `"account"` in api.json (then the
-# TOPOLI_ACCOUNT environment variable, which wins). With neither it is
-# `topoli`, the layout from before accounts existed, whose cache, index and
-# pending login keep their old unsuffixed names so nothing already set up moves.
+# ELBOT_ACCOUNT environment variable, which wins). With neither it is
+# `main`, or `topoli` where that one is logged in: the name from before
+# accounts existed, whose cache, index and pending login keep their old
+# unsuffixed names so nothing already set up moves.
 #
 # An account may also carry files of its own beside the shared ones:
 # `api-<name>.json` is merged over api.json (its phone, a device name of its
@@ -242,15 +261,19 @@ SESSION_STRING = CONFIG_DIR / "topoli.authkey"
 # *replace* the shared books for that account. A support account that talks to
 # clients must never resolve "wife" to somebody, so it gets a book of its own.
 
+DEFAULT_ACCOUNT = "main"
 LEGACY_ACCOUNT = "topoli"
-ACCOUNT = LEGACY_ACCOUNT
+ACCOUNT = DEFAULT_ACCOUNT
 _ACCOUNT_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 
 
 def default_account() -> str:
-    """The account used when none is named: env, then api.json, then `topoli`."""
-    named = os.environ.get("TOPOLI_ACCOUNT") or read_json(CONFIG_DIR / "api.json").get("account")
-    return str(named or LEGACY_ACCOUNT).strip().lower()
+    """The account used when none is named: env, then api.json, then `main` (`topoli` where that is in use)."""
+    named = os.environ.get("ELBOT_ACCOUNT") or read_json(CONFIG_DIR / "api.json").get("account")
+    old = [CONFIG_DIR / f"{LEGACY_ACCOUNT}.authkey", CONFIG_DIR / f"{LEGACY_ACCOUNT}.exitip"]
+    old += [CONFIG_DIR / f"api-{LEGACY_ACCOUNT}.json", STATE_DIR / f"{LEGACY_ACCOUNT}.session"]
+    fallback = LEGACY_ACCOUNT if any(path.exists() for path in old) else DEFAULT_ACCOUNT
+    return str(named or fallback).strip().lower()
 
 
 def own_or_shared(stem: str, suffix: str = ".json") -> Path:
@@ -271,22 +294,22 @@ def set_account(name: str | None) -> None:
     TAGS_FILE = own_or_shared("tags")
     SESSION_STRING = CONFIG_DIR / f"{name}.authkey"
     if name == LEGACY_ACCOUNT:
-        SESSION = Path(os.environ.get("TOPOLI_SESSION", STATE_DIR / "topoli.session"))
+        SESSION = Path(os.environ.get("ELBOT_SESSION", STATE_DIR / "topoli.session"))
         INDEX_FILE = STATE_DIR / "chat-index.json"
         PENDING = STATE_DIR / "login-pending.json"
         return
-    SESSION = Path(os.environ.get("TOPOLI_SESSION", STATE_DIR / f"{name}.session"))
+    SESSION = Path(os.environ.get("ELBOT_SESSION", STATE_DIR / f"{name}.session"))
     INDEX_FILE = STATE_DIR / f"chat-index-{name}.json"
     PENDING = STATE_DIR / f"login-pending-{name}.json"
 
 
 def invocation() -> str:
     """How to re-run this tool for the current account, for printed hints."""
-    base = "uv run topoli_user.py"
+    base = "uv run elbot.py"
     return base if default_account() == ACCOUNT else f"{base} --account {ACCOUNT}"
 
 
-VERSION = "0.12.0"
+VERSION = "0.13.0"
 
 #: Set while a command runs with --json, so `die` can answer in the same
 #: format: a caller parsing stdout must get an object, not an empty string.
@@ -299,7 +322,7 @@ IN_MCP = False
 
 
 def die(msg: str) -> NoReturn:
-    print(f"topoli-user: {msg}", file=sys.stderr)
+    print(f"elbot: {msg}", file=sys.stderr)
     if JSON_ERRORS:
         print(json.dumps({"error": msg}, ensure_ascii=False))
     raise SystemExit(1)
@@ -323,7 +346,7 @@ def private_files() -> None:
     global STARTING_UMASK
     STARTING_UMASK = os.umask(0o077)
     with contextlib.suppress(OSError):  # what versions before 0.12 left open
-        if "TOPOLI_STATE_DIR" not in os.environ and STATE_DIR.is_dir():
+        if "ELBOT_STATE_DIR" not in os.environ and STATE_DIR.is_dir():
             STATE_DIR.chmod(0o700)
         for path in STATE_DIR.glob("*.session*"):
             path.chmod(0o600)
@@ -423,15 +446,15 @@ RELEASE_API_HASH = ""
 def credentials() -> tuple[int, str]:
     """The application's id and hash: the environment, then api.json, then the release's own."""
     cfg = load_config()
-    api_id = os.environ.get("TOPOLI_API_ID") or cfg.get("api_id")
-    api_hash = os.environ.get("TOPOLI_API_HASH") or cfg.get("api_hash")
+    api_id = os.environ.get("ELBOT_API_ID") or cfg.get("api_id")
+    api_hash = os.environ.get("ELBOT_API_HASH") or cfg.get("api_hash")
     if not api_id and not api_hash:  # a pair: never one half from here and one from there
         api_id, api_hash = RELEASE_API_ID, RELEASE_API_HASH
     if not api_id or not api_hash:
         die(
             "no api_id/api_hash. Get them from https://my.telegram.org → API "
             "development tools, then run:\n"
-            "    uv run topoli_user.py setup --api-id <id> --api-hash <hash>"
+            "    uv run elbot.py setup --api-id <id> --api-hash <hash>"
         )
     return int(api_id), str(api_hash)
 
@@ -440,10 +463,10 @@ def proxy() -> tuple[str, str, int] | None:
     """Telegram is blocked on the house uplink, so MTProto needs a tunnel.
 
     Telethon ignores the ambient proxy env vars that urllib honours, so read
-    them here: TOPOLI_PROXY wins, otherwise the usual lowercase suspects.
+    them here: ELBOT_PROXY wins, otherwise the usual lowercase suspects.
     """
     url = (
-        os.environ.get("TOPOLI_PROXY")
+        os.environ.get("ELBOT_PROXY")
         or os.environ.get("all_proxy")  # noqa: SIM112 (proxy vars are lowercase by convention)
         or os.environ.get("https_proxy")
         or os.environ.get("http_proxy")
@@ -466,8 +489,8 @@ def session_string() -> tuple[str, str] | None:
     for one account would quietly log `--account raha` in as somebody else, and
     every message "from support" would go out under that person's name.
     """
-    raw = os.environ.get("TOPOLI_SESSION_STRING") if default_account() == ACCOUNT else None
-    source = "TOPOLI_SESSION_STRING"
+    raw = os.environ.get("ELBOT_SESSION_STRING") if default_account() == ACCOUNT else None
+    source = "ELBOT_SESSION_STRING"
     if raw is None and SESSION_STRING.is_file():
         raw, source = SESSION_STRING.read_text(), str(SESSION_STRING)
     return (raw.strip(), source) if raw and raw.strip() else None
@@ -516,9 +539,9 @@ def open_session(path: Path | None = None) -> SQLiteSession:
 # see at a glance that this one is the AI secretary, and kill it if they want.
 
 DEVICE_KEYS = {
-    "device_model": "TOPOLI_DEVICE_MODEL",
-    "system_version": "TOPOLI_SYSTEM_VERSION",
-    "app_version": "TOPOLI_APP_VERSION",
+    "device_model": "ELBOT_DEVICE_MODEL",
+    "system_version": "ELBOT_SYSTEM_VERSION",
+    "app_version": "ELBOT_APP_VERSION",
 }
 
 
@@ -543,7 +566,7 @@ _HELD: list = []
 def cache_path(cache: str) -> Path:
     """The SQLite cache a long-running process should use.
 
-    The named one (`topoli-mcp.session`) when it is free, so its entity cache
+    The named one (`main-mcp.session`) when it is free, so its entity cache
     survives restarts; a private one for this process when another holds it —
     two Claude sessions each start their own MCP server, and the second must
     not die on "database is locked". A private cache is deleted on exit.
@@ -609,7 +632,7 @@ def sweep_caches(dry_run: bool = False) -> list[Path]:
 # `<state>/keys/<account>/<pid>.json`, and holds a lock on that file while it
 # lives. Before connecting, a process reads the other live registrations and
 # refuses to start on a different route. A file whose lock is free belongs to
-# a process that is gone and is removed. TOPOLI_ALLOW_MIXED_ROUTES=1 overrides
+# a process that is gone and is removed. ELBOT_ALLOW_MIXED_ROUTES=1 overrides
 # the refusal, for the rare case of knowing better.
 
 
@@ -662,13 +685,13 @@ def claim_key() -> None:
     """Register this process on the account's key, or refuse a second route."""
     route = route_label()
     clash = mixed_routes(route, key_users())
-    if clash and os.environ.get("TOPOLI_ALLOW_MIXED_ROUTES") != "1":
+    if clash and os.environ.get("ELBOT_ALLOW_MIXED_ROUTES") != "1":
         who = "\n".join(f"    pid {u.get('pid')} ({u.get('command', '?')}) via {u.get('route')}" for u in clash)
         die(
             f"account {ACCOUNT!r}: this run would connect via {route}, but its key is in use via another route:\n"
             f"{who}\n"
             "Telegram revokes a key it sees from two IP addresses at once (AUTH_KEY_DUPLICATED), and only a new\n"
-            "login brings it back. Use the same route as those processes (set or unset TOPOLI_PROXY / all_proxy /\n"
+            "login brings it back. Use the same route as those processes (set or unset ELBOT_PROXY / all_proxy /\n"
             "https_proxy / http_proxy), or stop them first. `doctor` shows every key's users."
         )
     if ACCOUNT in _CLAIMED:
@@ -714,7 +737,7 @@ def claim_key() -> None:
 # location. That is pinned too and checked after connecting, which catches a
 # probe that took a different path from MTProto, at the resolution of a city.
 #
-# TOPOLI_IP_GUARD=off turns the whole check off, for a machine that knows better.
+# ELBOT_IP_GUARD=off turns the whole check off, for a machine that knows better.
 
 #: Plain-text "what is my address" services, tried in order; any one is enough.
 #: All IPv4-only: Telethon reaches Telegram over IPv4, and a dual-stack service
@@ -727,7 +750,7 @@ def exit_ip_file() -> Path:
 
 
 def ip_guard_on() -> bool:
-    return os.environ.get("TOPOLI_IP_GUARD", "").strip().lower() not in ("off", "0", "no")
+    return os.environ.get("ELBOT_IP_GUARD", "").strip().lower() not in ("off", "0", "no")
 
 
 def read_pin() -> dict | None:
@@ -786,7 +809,7 @@ def probe_exit_ip(timeout: float = 8.0) -> str:
     die(
         f"account {ACCOUNT!r}: could not learn the exit address via {route_label()}, so the key stays unused:\n    "
         + "\n    ".join(failures)
-        + "\nTOPOLI_IP_GUARD=off skips the check, at the risk of Telegram revoking the key."
+        + "\nELBOT_IP_GUARD=off skips the check, at the risk of Telegram revoking the key."
     )
 
 
@@ -1595,7 +1618,7 @@ async def login_qr(cli, args, password: str | None) -> None:
                     write_private(page, qr_page("<h2>Scanned. Now the 2FA password, in the terminal.</h2>", False))
                     die(
                         "scanned. This account has two-step verification; finish with:\n"
-                        f"    {invocation()} login --password <2fa>   (or set TOPOLI_2FA_PASSWORD)"
+                        f"    {invocation()} login --password <2fa>   (or set ELBOT_2FA_PASSWORD)"
                     )
                 try:
                     await cli.sign_in(password=password)
@@ -1664,7 +1687,7 @@ async def cmd_login(cli, args) -> None:
         print(f"already logged in as {label(me)}  id={me.id}")
         return
 
-    password = args.password or os.environ.get("TOPOLI_2FA_PASSWORD")
+    password = args.password or os.environ.get("ELBOT_2FA_PASSWORD")
 
     if args.qr:
         await login_qr(cli, args, password)
@@ -1737,7 +1760,7 @@ async def cmd_login(cli, args) -> None:
         if not password:
             die(
                 "this account has two-step verification. Re-run with "
-                "--password <2fa>, or set TOPOLI_2FA_PASSWORD to keep it out "
+                "--password <2fa>, or set ELBOT_2FA_PASSWORD to keep it out "
                 "of your shell history."
             )
         await cli.sign_in(password=password)
@@ -2401,7 +2424,7 @@ async def cmd_alias(cli, args) -> None:
 
 
 async def cmd_create_group(cli, args) -> None:
-    """Create a group that starts out with nobody in it but Parham.
+    """Create a group that starts out with nobody in it but the user.
 
     Telegram's *basic* groups cannot exist with a single member — CreateChat
     wants someone to invite. So this makes a **megagroup** (supergroup), which
@@ -2432,7 +2455,7 @@ async def cmd_create_group(cli, args) -> None:
 async def cmd_react(cli, args) -> None:
     """React to one message, or clear the reaction with --remove.
 
-    A reaction is public and attributed to Parham exactly like a message is, so
+    A reaction is public and attributed to the user exactly like a message is, so
     it gets the same dry-run-then---yes treatment. It is cheaper than a reply
     for the common "seen it, working on it" acknowledgement, which is why it is
     worth having rather than sending a one-word message.
@@ -2635,7 +2658,7 @@ async def cmd_read(cli, args) -> None:
         entity = await resolve(cli, ref)
         if args.unread:
             # The reverse is only a flag on the dialog: it brings the badge back
-            # on Parham's own devices, and the other side sees nothing.
+            # on the user's own devices, and the other side sees nothing.
             peer = InputDialogPeer(await cli.get_input_entity(entity))
             await cli(MarkDialogUnreadRequest(peer=peer, unread=True))
         else:
@@ -2906,7 +2929,7 @@ async def cmd_doctor(cli, args) -> None:  # opens its own clients, one per accou
                 row["fixes"].append(f"{invocation()} pin-ip  (then --accept, once nothing uses the old address)")
             elif row["live"] == "unreachable":
                 row["problems"].append(row["detail"])
-                row["fixes"].append("check the network, or the proxy in TOPOLI_PROXY / all_proxy / https_proxy")
+                row["fixes"].append("check the network, or the proxy in ELBOT_PROXY / all_proxy / https_proxy")
             elif row["live"] != "ok":
                 row["problems"].append(row["detail"])
         if pending and row.get("live") == "ok":
@@ -2915,7 +2938,7 @@ async def cmd_doctor(cli, args) -> None:  # opens its own clients, one per accou
             if args.fix:
                 PENDING.unlink(missing_ok=True)
             else:
-                row["fixes"].append("uv run topoli_user.py doctor --fix  (drops a code login nobody finished)")
+                row["fixes"].append("uv run elbot.py doctor --fix  (drops a code login nobody finished)")
         row["pending_login"] = PENDING.is_file()
         rows.append(row)
 
@@ -2939,7 +2962,7 @@ async def cmd_doctor(cli, args) -> None:  # opens its own clients, one per accou
         for fix in row["fixes"]:
             print(f"    fix: {fix}")
     if not rows:
-        print("no accounts yet. Log one in with: uv run topoli_user.py [--account NAME] login --qr --open")
+        print("no accounts yet. Log one in with: uv run elbot.py [--account NAME] login --qr --open")
 
 
 async def cmd_accounts(cli, args) -> None:  # never reaches the network
@@ -2959,8 +2982,8 @@ async def cmd_accounts(cli, args) -> None:  # never reaches the network
         mark = "*" if r["selected"] else " "
         print(f"{mark} {r['account']:<16} {r['authkey']}{'  (default)' if r['default'] else ''}")
     if not rows:
-        print("no accounts yet. Log one in with: uv run topoli_user.py [--account NAME] login --phone <number>")
-    print("\n-- pick one with --account NAME or TOPOLI_ACCOUNT=NAME; whoami says who it is", file=sys.stderr)
+        print("no accounts yet. Log one in with: uv run elbot.py [--account NAME] login --phone <number>")
+    print("\n-- pick one with --account NAME or ELBOT_ACCOUNT=NAME; whoami says who it is", file=sys.stderr)
 
 
 async def cmd_device(cli, args) -> None:
@@ -3092,7 +3115,7 @@ async def cmd_get(cli, args) -> None:
 
 
 async def cmd_mentions(cli, args) -> None:
-    """Unread @mentions and replies to Parham, across every chat.
+    """Unread @mentions and replies to the user, across every chat.
 
     `catchup` shows what is unread; in a busy group that is two hundred
     messages, of which the one that matters is the one that names him.
@@ -3170,11 +3193,11 @@ async def cmd_transcribe(cli, args) -> None:
     result(args, row, res.text + ("\n(still pending — run it again)" if row["pending"] else ""))
 
 
-# --- drafts: the reply Parham sends himself ---------------------------------
+# --- drafts: the reply the user sends themselves -----------------------------
 
 
 async def cmd_draft(cli, args) -> None:
-    """Write a reply into a chat's input box, for Parham to read and send.
+    """Write a reply into a chat's input box, for the user to read and send.
 
     This is the safest thing an assistant can do with a reply: the text lands
     in the chat's draft on every device he is logged in to, nobody else sees
@@ -3212,7 +3235,7 @@ async def cmd_draft(cli, args) -> None:
     say(args, f"  now    : {before or '(empty)'}")
     if not args.clear:
         say(args, f"  draft  : {text}")
-        say(args, "  note   : only Parham sees a draft; nothing is sent")
+        say(args, "  note   : only you see a draft; nothing is sent")
     plan = {"chat": entity_row(entity), "before": before, "text": text, "reply_to": args.reply_to}
     if not args.yes:
         dry_run(args, plan, "DRY RUN — draft untouched. Re-run with --yes to write it.")
@@ -3293,7 +3316,7 @@ def mute_until(duration: str | None, off: bool) -> int:
 
 
 async def cmd_mute(cli, args) -> None:
-    """Mute or unmute a chat's notifications. Only Parham's devices notice."""
+    """Mute or unmute a chat's notifications. Only the user's devices notice."""
     entity = await resolve(cli, args.chat)
     until = mute_until(args.for_, args.off)
     when = "unmuted" if until == 0 else "forever" if until == MUTE_FOREVER else ts(datetime.fromtimestamp(until, UTC))
@@ -3308,7 +3331,7 @@ async def cmd_mute(cli, args) -> None:
 
 
 async def cmd_archive(cli, args) -> None:
-    """Move chats into the Archive, or back out. Only Parham's chat list changes."""
+    """Move chats into the Archive, or back out. Only the user's chat list changes."""
     folder = 0 if args.unarchive else 1
     entities = [await resolve(cli, ref) for ref in args.chat]
     verb = "unarchive" if args.unarchive else "archive"
@@ -3331,7 +3354,7 @@ async def cmd_join(cli, args) -> None:
     ref = args.link.strip()
     invite = _INVITE.search(ref)
     say(args, f"about to join: {ref}")
-    say(args, "  note   : the group sees Parham join; leaving is `leave`")
+    say(args, "  note   : the group sees you join; leaving is `leave`")
     plan = {"link": ref, "invite": bool(invite)}
     if not args.yes:
         dry_run(args, plan, "DRY RUN — not joined. Re-run with --yes to join.")
@@ -3352,7 +3375,7 @@ async def cmd_join(cli, args) -> None:
 
 
 async def cmd_leave(cli, args) -> None:
-    """Leave a group or channel. Its members see Parham leave."""
+    """Leave a group or channel. Its members see the user leave."""
     entity = await resolve(cli, args.chat)
     if isinstance(entity, User):
         die("that is a private chat — there is nothing to leave. To hide it, use `archive`.")
@@ -3420,7 +3443,7 @@ async def cmd_invite(cli, args) -> None:
     )
 
 
-# --- people: who is in a group, who someone is, and Parham's own profile -----
+# --- people: who is in a group, who someone is, and the user's own profile ---
 
 
 def status_text(user) -> str | None:
@@ -3482,7 +3505,7 @@ async def cmd_members(cli, args) -> None:
 async def cmd_info(cli, args) -> None:
     """Everything known about one person, group or channel, in one place.
 
-    The bio, the phone, when they were last seen and how many groups Parham
+    The bio, the phone, when they were last seen and how many groups the user
     shares with them for a person; the description and member count for a
     group. It is what an assistant should read before writing to someone it
     has not written to before.
@@ -3527,7 +3550,7 @@ async def cmd_info(cli, args) -> None:
 
 
 async def cmd_profile(cli, args) -> None:
-    """Show Parham's own profile, or change his name, bio, username, birthday or photo.
+    """Show the user's own profile, or change the name, bio, username, birthday or photo.
 
     Every contact sees the change, so writes are a dry run until --yes. A new
     --photo goes on top and the old ones stay in the profile's history;
@@ -3854,7 +3877,7 @@ def build_poll(question: str, options: list[str], multiple: bool, public: bool, 
 
 
 async def cmd_poll(cli, args) -> None:
-    """Send a poll (or a quiz) as Parham."""
+    """Send a poll (or a quiz) as the user."""
     entity = await resolve(cli, args.chat)
     media = build_poll(args.question, args.option, args.multiple, args.public, args.quiz)
     topic = await target_topic(cli, entity, args)
@@ -4114,7 +4137,7 @@ async def download_once(cli, msg, media_dir: Path, saved: dict[int, Path]) -> Pa
         except (TimeoutError, ConnectionError) as exc:
             if attempt == DOWNLOAD_TRIES:
                 raise
-            print(f"topoli-user: message {msg.id}: {exc!r}, try {attempt + 1} of {DOWNLOAD_TRIES}", file=sys.stderr)
+            print(f"elbot: message {msg.id}: {exc!r}, try {attempt + 1} of {DOWNLOAD_TRIES}", file=sys.stderr)
             await asyncio.sleep(5 * attempt)
         else:
             return Path(path) if path else None
@@ -4173,7 +4196,7 @@ async def cmd_export(cli, args) -> None:
         else:
             out.write_text("".join(json.dumps(r, ensure_ascii=False, default=str) + "\n" for r in rows))
         if not complete:
-            stop = f"topoli-user: stopped after {len(rows)} message(s), written to {out}; run again to resume"
+            stop = f"elbot: stopped after {len(rows)} message(s), written to {out}; run again to resume"
             print(stop, file=sys.stderr)
     result(
         args,
@@ -4228,7 +4251,7 @@ def tagged_ids(names: list[str] | None, strict: bool = True) -> set[int] | None:
         if name not in tags:
             if strict:
                 die(f"no tag called {name!r}. Run `tag` to list them.")
-            print(f"topoli-user: warning: no chat is tagged #{name} yet", file=sys.stderr)
+            print(f"elbot: warning: no chat is tagged #{name} yet", file=sys.stderr)
             continue
         out |= {int(i) for i in tags[name]}
     return out
@@ -4433,7 +4456,7 @@ async def cmd_remind(cli, args) -> None:
 
 
 async def cmd_receipts(cli, args) -> None:
-    """Who has read one of Parham's messages, and when.
+    """Who has read one of the user's messages, and when.
 
     A private chat answers with the read date when the other side's privacy
     allows it (and whether it was read at all regardless). A group answers
@@ -4485,7 +4508,7 @@ async def cmd_receipts(cli, args) -> None:
 #
 # `listen` prints what arrives; `watch` decides what to do about it, unattended,
 # from rules written down in advance. A rule names what it matches (chats,
-# tags, senders, words, a mention of Parham) and what to do: a desktop
+# tags, senders, words, a mention of the user) and what to do: a desktop
 # notification, a reaction, a line in a log, a forward, a command to run, or
 # marking the chat read. Writing the rule is the authorisation for its
 # actions — the same standing-instruction model as the morning standup — so a
@@ -4548,7 +4571,7 @@ WATCH_EXAMPLE = {
     "rules": [
         {
             "name": "family",
-            "accounts": ["parham"],
+            "accounts": ["main"],
             "chats": ["wife"],
             "actions": [{"notify": True}],
         },
@@ -4556,7 +4579,7 @@ WATCH_EXAMPLE = {
             "name": "clients asking",
             "tags": ["client"],
             "keywords": ["urgent", "فوری", "asap"],
-            "actions": [{"notify": True}, {"react": "👀"}, {"log": "~/.local/state/automated-topoli/clients.jsonl"}],
+            "actions": [{"notify": True}, {"react": "👀"}, {"log": "~/.local/state/elbot/clients.jsonl"}],
         },
         {
             "name": "mentioned in a group",
@@ -4564,10 +4587,10 @@ WATCH_EXAMPLE = {
             "actions": [{"notify": True}, {"forward": "me"}],
         },
         {
-            "name": "iranian account to main",
-            "accounts": ["topoli"],
+            "name": "work account to a file",
+            "accounts": ["work"],
             "private": True,
-            "actions": [{"exec": "jq -r .text >> ~/iran-inbox.txt"}],
+            "actions": [{"exec": "jq -r .text >> ~/work-inbox.txt"}],
         },
     ]
 }
@@ -5017,7 +5040,7 @@ async def call_tool(cli, parser: argparse.ArgumentParser, name: str, arguments: 
 MCP_PROMPTS: dict[str, tuple[str, str, list[tuple[str, str, bool]], str]] = {
     "triage": (
         "Triage my Telegram",
-        "Go through everything unread and the @mentions, sorted by what needs Parham.",
+        "Go through everything unread and the @mentions, sorted by what needs you.",
         [("tag", "only chats with this ELBoT tag, e.g. client", False)],
         "Triage my Telegram{tag_clause}. Call `catchup`{tag_arg} and `mentions`{tag_arg}. Group what you find into: "
         "needs a reply from me, FYI, and noise. For each chat that needs me, say who, what they want, since when, and "
@@ -5266,7 +5289,7 @@ async def cmd_mcp(cli, args) -> None:
     run one at a time, in order — the commands share the client and the
     title cache, and Telegram's flood limits punish bursts anyway.
 
-        claude mcp add elbot -- uv run /path/to/topoli_user.py mcp
+        claude mcp add elbot -- uv run /path/to/elbot.py mcp
     """
     global IN_MCP
     IN_MCP = True
@@ -5347,10 +5370,10 @@ def add_text(sp, required: bool = True) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="topoli_user.py", description=__doc__.splitlines()[0])
+    p = argparse.ArgumentParser(prog="elbot.py", description=__doc__.splitlines()[0])
     p.add_argument(
         "--account",
-        default=os.environ.get("TOPOLI_ACCOUNT"),
+        default=os.environ.get("ELBOT_ACCOUNT"),
         help='which login to act as: <name>.authkey (default: "account" in api.json)',
     )
     p.add_argument("--version", action="version", version=f"elbot {VERSION}")
@@ -5378,7 +5401,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--qr-timeout", type=int, default=300, help="with --qr: seconds to wait for a scan (300)")
     sp.add_argument("--phone", help="phone in international form, e.g. +98XXXXXXXXXX")
     sp.add_argument("--code", help="the code Telegram sent to step one")
-    sp.add_argument("--password", help="2FA password (or set TOPOLI_2FA_PASSWORD)")
+    sp.add_argument("--password", help="2FA password (or set ELBOT_2FA_PASSWORD)")
     sp.set_defaults(fn=cmd_login)
     sub.add_parser("whoami", help="show the logged-in account").set_defaults(fn=cmd_whoami)
 
@@ -5632,7 +5655,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.set_defaults(fn=cmd_export)
 
-    # --- writing that only Parham sees, and housekeeping --------------------
+    # --- writing that only the user sees, and housekeeping --------------------
     sp = sub.add_parser("draft", help="put a reply in a chat's input box for you to send; no --chat lists drafts")
     sp.add_argument("--chat", help=CHAT_HELP)
     add_text(sp, required=False)

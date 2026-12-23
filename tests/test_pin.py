@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import topoli_user as t
+import elbot as t
 
 
 @pytest.fixture
@@ -23,8 +23,8 @@ def pinned(tmp_path, monkeypatch):
     monkeypatch.setattr(t, "ACCOUNT", "spain")
     monkeypatch.setattr(t, "_CLAIMED", set())
     monkeypatch.setattr(t, "_HELD", [])
-    monkeypatch.delenv("TOPOLI_IP_GUARD", raising=False)
-    monkeypatch.delenv("TOPOLI_PROXY", raising=False)
+    monkeypatch.delenv("ELBOT_IP_GUARD", raising=False)
+    monkeypatch.delenv("ELBOT_PROXY", raising=False)
     for var in ("all_proxy", "https_proxy", "http_proxy"):
         monkeypatch.delenv(var, raising=False)
     here = {"ip": "203.0.113.7"}
@@ -124,7 +124,7 @@ def test_a_logged_out_key_is_not_pinned_on_connect(pinned):
 
 
 def test_guard_off_skips_the_probe(pinned, monkeypatch):
-    monkeypatch.setenv("TOPOLI_IP_GUARD", "off")
+    monkeypatch.setenv("ELBOT_IP_GUARD", "off")
     monkeypatch.setattr(t, "echo_once", lambda *a: pytest.fail("probed with the guard off"))
     t.write_pin("198.51.100.1", "London, United Kingdom")
     cli = FakeClient()

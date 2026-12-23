@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-import topoli_user as t
+import elbot as t
 
 
 @pytest.fixture
@@ -195,7 +195,7 @@ class TestDevice:
     def test_config_then_environment(self, config, monkeypatch):
         (config / "api.json").write_text(json.dumps({"device_model": "Claude"}))
         assert t.device_identity()["device_model"] == "Claude"
-        monkeypatch.setenv("TOPOLI_DEVICE_MODEL", "Override")
+        monkeypatch.setenv("ELBOT_DEVICE_MODEL", "Override")
         assert t.device_identity()["device_model"] == "Override"
 
     def test_rename_writes_the_config(self, config, capsys):
@@ -294,11 +294,11 @@ class TestMediaRow:
 class TestCachePath:
     def test_the_named_cache_when_free_and_a_private_one_when_held(self, tmp_path, monkeypatch):
         monkeypatch.setattr(t, "STATE_DIR", tmp_path)
-        monkeypatch.setattr(t, "SESSION", tmp_path / "topoli.session")
+        monkeypatch.setattr(t, "SESSION", tmp_path / "main.session")
         monkeypatch.setattr(t, "_HELD", [])
         first = t.cache_path("mcp")
         second = t.cache_path("mcp")  # the first lock is still held by this process's open file
-        assert first.name == "topoli-mcp.session"
+        assert first.name == "main-mcp.session"
         assert second != first and "mcp-" in second.name
         for lock in t._HELD:
             lock.close()
@@ -309,16 +309,24 @@ class TestAccounts:
     def _restore(self, monkeypatch, tmp_path):
         monkeypatch.setattr(t, "CONFIG_DIR", tmp_path)
         monkeypatch.setattr(t, "STATE_DIR", tmp_path / "state")
-        monkeypatch.delenv("TOPOLI_SESSION", raising=False)
-        monkeypatch.delenv("TOPOLI_ACCOUNT", raising=False)
-        monkeypatch.delenv("TOPOLI_SESSION_STRING", raising=False)
+        monkeypatch.delenv("ELBOT_SESSION", raising=False)
+        monkeypatch.delenv("ELBOT_ACCOUNT", raising=False)
+        monkeypatch.delenv("ELBOT_SESSION_STRING", raising=False)
         yield
-        t.set_account(t.LEGACY_ACCOUNT)
+        t.set_account(t.DEFAULT_ACCOUNT)
 
-    def test_the_default_keeps_the_old_layout(self, tmp_path):
+    def test_the_default_account_is_main(self, tmp_path):
+        t.set_account(None)
+        assert tmp_path / "main.authkey" == t.SESSION_STRING
+        assert t.INDEX_FILE.name == "chat-index-main.json"
+
+    @pytest.mark.parametrize("name", ["topoli.authkey", "topoli.exitip", "api-topoli.json", "state/topoli.session"])
+    def test_a_login_from_before_the_rename_stays_the_default(self, tmp_path, name):
+        (tmp_path / "state").mkdir()
+        (tmp_path / name).touch()
         t.set_account(None)
         assert tmp_path / "topoli.authkey" == t.SESSION_STRING
-        assert t.INDEX_FILE.name == "chat-index.json"
+        assert t.SESSION.name == "topoli.session" and t.INDEX_FILE.name == "chat-index.json"
 
     def test_a_named_account_gets_its_own_key_cache_index_and_login(self, tmp_path):
         t.set_account("Parham")
@@ -333,7 +341,7 @@ class TestAccounts:
     def test_names_cannot_escape_the_directory(self, name):
         if not name:
             t.set_account(name)  # empty means the default
-            assert t.ACCOUNT == t.LEGACY_ACCOUNT
+            assert t.ACCOUNT == t.DEFAULT_ACCOUNT
             return
         with pytest.raises(SystemExit):
             t.set_account(name)
@@ -351,7 +359,7 @@ class TestThreeAccounts:
         monkeypatch.setattr(t, "REPO_CONFIG", tmp_path / "api.json")
         monkeypatch.setattr(t, "STATE_DIR", tmp_path / "state")
         monkeypatch.setattr(t, "CONFIG_FILE", tmp_path / "state" / "user.json")
-        for var in ("TOPOLI_SESSION", "TOPOLI_ACCOUNT", "TOPOLI_SESSION_STRING"):
+        for var in ("ELBOT_SESSION", "ELBOT_ACCOUNT", "ELBOT_SESSION_STRING"):
             monkeypatch.delenv(var, raising=False)
         (tmp_path / "api.json").write_text(
             json.dumps({"api_id": 1, "api_hash": "h", "phone": "+34", "account": "spain"})
@@ -360,14 +368,14 @@ class TestThreeAccounts:
         (tmp_path / "aliases.json").write_text(json.dumps({"wife": 1}))
         (tmp_path / "aliases-raha.json").write_text(json.dumps({"acme": 2}))
         yield tmp_path
-        t.set_account(t.LEGACY_ACCOUNT)
+        t.set_account(t.DEFAULT_ACCOUNT)
 
     def test_api_json_names_the_default(self):
         t.set_account(None)
         assert t.ACCOUNT == "spain" and t.SESSION_STRING.name == "spain.authkey"
 
     def test_the_environment_wins(self, monkeypatch):
-        monkeypatch.setenv("TOPOLI_ACCOUNT", "iran")
+        monkeypatch.setenv("ELBOT_ACCOUNT", "iran")
         t.set_account(None)
         assert t.ACCOUNT == "iran"
 
@@ -383,12 +391,12 @@ class TestThreeAccounts:
         assert cfg["phone"] == "+98912" and cfg["api_id"] == 1 and "account" not in cfg
 
     def test_the_env_key_never_reaches_a_named_account(self, monkeypatch):
-        monkeypatch.setenv("TOPOLI_SESSION_STRING", "someone-elses-key")
+        monkeypatch.setenv("ELBOT_SESSION_STRING", "someone-elses-key")
         t.set_account("raha")
         assert t.session_string() is None
         t.set_account(None)
         found = t.session_string()
-        assert found is not None and found[1] == "TOPOLI_SESSION_STRING"
+        assert found is not None and found[1] == "ELBOT_SESSION_STRING"
 
     def test_hints_name_the_account_unless_it_is_the_default(self):
         t.set_account("spain")

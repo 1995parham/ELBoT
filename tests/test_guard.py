@@ -12,7 +12,7 @@ import os
 import pytest
 from telethon.tl import types
 
-import topoli_user as t
+import elbot as t
 
 
 @pytest.fixture
@@ -22,7 +22,7 @@ def state(tmp_path, monkeypatch):
     monkeypatch.setattr(t, "SESSION", tmp_path / "spain.session")
     monkeypatch.setattr(t, "_CLAIMED", set())
     monkeypatch.setattr(t, "_HELD", [])
-    for var in ("TOPOLI_PROXY", "all_proxy", "https_proxy", "http_proxy", "TOPOLI_ALLOW_MIXED_ROUTES"):
+    for var in ("ELBOT_PROXY", "all_proxy", "https_proxy", "http_proxy", "ELBOT_ALLOW_MIXED_ROUTES"):
         monkeypatch.delenv(var, raising=False)
     return tmp_path
 
@@ -41,7 +41,7 @@ def other_process(state, pid: int, route: str, alive: bool = True):
 
 
 def test_route_label(monkeypatch):
-    monkeypatch.delenv("TOPOLI_PROXY", raising=False)
+    monkeypatch.delenv("ELBOT_PROXY", raising=False)
     assert t.route_label(None) in ("direct", t.route_label())
     assert t.route_label(("http", "px.example", 8080)) == "http://px.example:8080"
 
@@ -60,7 +60,7 @@ def test_claim_refuses_a_second_route(state, monkeypatch):
     with pytest.raises(SystemExit):
         t.claim_key()  # this process would go direct
     assert not (state / "keys" / "spain" / f"{os.getpid()}.json").exists()
-    monkeypatch.setenv("TOPOLI_ALLOW_MIXED_ROUTES", "1")
+    monkeypatch.setenv("ELBOT_ALLOW_MIXED_ROUTES", "1")
     t.claim_key()
     assert (state / "keys" / "spain" / f"{os.getpid()}.json").exists()
     held.close()

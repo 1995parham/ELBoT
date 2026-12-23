@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import topoli_user as t
+import elbot as t
 
 
 @pytest.fixture
@@ -24,7 +24,7 @@ def home(tmp_path, monkeypatch):
     state.mkdir()
     monkeypatch.setattr(t, "CONFIG_DIR", config)
     monkeypatch.setattr(t, "STATE_DIR", state)
-    monkeypatch.setattr(t, "SESSION_STRING", config / "topoli.authkey")
+    monkeypatch.setattr(t, "SESSION_STRING", config / "main.authkey")
     monkeypatch.setattr(t, "TAGS_FILE", config / "tags.json")
     return tmp_path
 
@@ -36,7 +36,7 @@ def mode(path) -> int:
 class TestConfigDir:
     @pytest.fixture(autouse=True)
     def env(self, tmp_path, monkeypatch):
-        monkeypatch.delenv("TOPOLI_HOME")
+        monkeypatch.delenv("ELBOT_HOME")
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
 
     def test_a_fresh_download_keeps_its_login_out_of_that_folder(self, tmp_path):
@@ -47,20 +47,20 @@ class TestConfigDir:
         (tmp_path / name).touch()
         assert t.config_dir(tmp_path) == tmp_path
 
-    def test_topoli_home_wins(self, tmp_path, monkeypatch):
+    def test_elbot_home_wins(self, tmp_path, monkeypatch):
         (tmp_path / "api.json").touch()
-        monkeypatch.setenv("TOPOLI_HOME", str(tmp_path / "mine"))
+        monkeypatch.setenv("ELBOT_HOME", str(tmp_path / "mine"))
         assert t.config_dir(tmp_path) == tmp_path / "mine"
 
 
 class TestWritePrivate:
     def test_the_file_is_private_and_so_is_a_folder_it_makes(self, tmp_path):
-        path = tmp_path / "new/topoli.authkey"
+        path = tmp_path / "new/main.authkey"
         t.write_private(path, "key\n")
         assert path.read_text() == "key\n" and mode(path) == 0o600 and mode(path.parent) == 0o700
 
     def test_a_failed_write_keeps_the_old_content_and_leaves_no_litter(self, tmp_path, monkeypatch):
-        path = tmp_path / "topoli.authkey"
+        path = tmp_path / "main.authkey"
         path.write_text("old")
 
         def full(_):
@@ -80,8 +80,8 @@ class TestWritePrivate:
 
 
 def test_everything_the_process_creates_is_private(home, monkeypatch):
-    monkeypatch.delenv("TOPOLI_STATE_DIR")
-    old = t.STATE_DIR / "topoli.session"
+    monkeypatch.delenv("ELBOT_STATE_DIR")
+    old = t.STATE_DIR / "main.session"
     old.touch(mode=0o644)
     t.STATE_DIR.chmod(0o755)
     before = os.umask(0o022)
@@ -105,7 +105,7 @@ def test_the_key_registry_never_holds_the_command_line(home, monkeypatch):
     monkeypatch.setattr(t, "_CLAIMED", set())
     monkeypatch.setattr(t, "_HELD", [])
     monkeypatch.setattr(t, "COMMAND", "login")
-    monkeypatch.setattr(sys, "argv", ["topoli_user.py", "login", "--password", "hunter2"])
+    monkeypatch.setattr(sys, "argv", ["elbot.py", "login", "--password", "hunter2"])
     t.claim_key()
     stored = next(t.key_users_dir().glob("*.json")).read_text()
     assert "hunter2" not in stored and json.loads(stored)["command"] == "login"
@@ -113,7 +113,7 @@ def test_the_key_registry_never_holds_the_command_line(home, monkeypatch):
 
 class TestOutgoing:
     @pytest.mark.parametrize(
-        "name", ["config/topoli.authkey", "config/api-raha.json", "state/topoli.session", "state/user.json"]
+        "name", ["config/main.authkey", "config/api-raha.json", "state/main.session", "state/user.json"]
     )
     def test_elbots_own_credentials_are_refused(self, home, name):
         (home / name).write_text("secret")
@@ -262,7 +262,7 @@ def test_a_notification_passes_the_text_as_an_argument(monkeypatch):
 
 def test_a_proxy_password_never_reaches_an_error(monkeypatch, capsys):
     for url in ("ftp://me:hunter2@proxy:1", "socks5://me:hunter2@proxy"):
-        monkeypatch.setenv("TOPOLI_PROXY", url)
+        monkeypatch.setenv("ELBOT_PROXY", url)
         with pytest.raises(SystemExit):
             t.proxy()
     assert "hunter2" not in capsys.readouterr().err

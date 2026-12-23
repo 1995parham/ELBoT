@@ -1,13 +1,13 @@
-"""Build the released copy of topoli_user.py.
+"""Build the released copy of elbot.py.
 
 The repository carries no application credentials. A release does: this writes
-TOPOLI_API_ID and TOPOLI_API_HASH, which the workflow takes from the GitHub
+ELBOT_API_ID and ELBOT_API_HASH, which the workflow takes from the GitHub
 secrets, into the two empty RELEASE_* constants of a copy of the script. It also
 freezes the inline dependencies at the time of the release (uv's exclude-newer),
 so a package published later, a hijacked one included, never runs beside the
 login key until a new release has been tested with it.
 
-    python .github/scripts/release.py v1.2.3 --out dist/topoli_user.py
+    python .github/scripts/release.py v1.2.3 --out dist/elbot.py
 """
 
 import argparse
@@ -27,7 +27,7 @@ def check_version(tag: str, source: str, pyproject: str) -> None:
     script = found[1] if found else None
     project = tomllib.loads(pyproject)["project"]["version"]
     if not tag == f"v{script}" == f"v{project}":
-        sys.exit(f"tag {tag}, topoli_user.py {script} and pyproject.toml {project} do not agree")
+        sys.exit(f"tag {tag}, elbot.py {script} and pyproject.toml {project} do not agree")
 
 
 def stamp(source: str, api_id: str, api_hash: str) -> str:
@@ -37,13 +37,13 @@ def stamp(source: str, api_id: str, api_hash: str) -> str:
     """
     api_id, api_hash = api_id.strip(), api_hash.strip().lower()
     if not re.fullmatch(r"[1-9][0-9]*", api_id):
-        sys.exit("the secret TOPOLI_API_ID is missing or is not a number")
+        sys.exit("the secret ELBOT_API_ID is missing or is not a number")
     if not re.fullmatch(r"[0-9a-f]{32}", api_hash):
-        sys.exit("the secret TOPOLI_API_HASH is missing or is not 32 hex characters")
+        sys.exit("the secret ELBOT_API_HASH is missing or is not 32 hex characters")
     for name, value in (("RELEASE_API_ID", api_id), ("RELEASE_API_HASH", api_hash)):
         empty = f'\n{name} = ""\n'
         if source.count(empty) != 1:
-            sys.exit(f"topoli_user.py must have exactly one empty {name}")
+            sys.exit(f"elbot.py must have exactly one empty {name}")
         source = source.replace(empty, f'\n{name} = "{value}"\n')
     return source
 
@@ -52,7 +52,7 @@ def freeze(source: str, now: datetime) -> str:
     """The script with its PEP 723 dependencies limited to what existed at `now`."""
     head, end, rest = source.partition("\n# ///\n")
     if not end or "# /// script\n" not in head:
-        sys.exit("topoli_user.py has no inline dependency block")
+        sys.exit("elbot.py has no inline dependency block")
     return f'{head}\n#\n# [tool.uv]\n# exclude-newer = "{now:%Y-%m-%dT%H:%M:%SZ}"{end}{rest}'
 
 
@@ -62,9 +62,9 @@ def main() -> None:
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
 
-    source = (ROOT / "topoli_user.py").read_text()
+    source = (ROOT / "elbot.py").read_text()
     check_version(args.tag, source, (ROOT / "pyproject.toml").read_text())
-    stamped = stamp(source, os.environ.get("TOPOLI_API_ID", ""), os.environ.get("TOPOLI_API_HASH", ""))
+    stamped = stamp(source, os.environ.get("ELBOT_API_ID", ""), os.environ.get("ELBOT_API_HASH", ""))
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(freeze(stamped, datetime.now(UTC)))
 

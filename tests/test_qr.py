@@ -1,6 +1,6 @@
 """QR login: the picture a phone has to read, and the flags that ask for it."""
 
-import topoli_user as t
+import elbot as t
 
 
 def test_matrix_has_quiet_zone():
