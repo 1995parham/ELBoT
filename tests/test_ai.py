@@ -307,7 +307,7 @@ class TestCachePath:
 class TestAccounts:
     @pytest.fixture(autouse=True)
     def _restore(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(t, "SKILL_DIR", tmp_path)
+        monkeypatch.setattr(t, "CONFIG_DIR", tmp_path)
         monkeypatch.setattr(t, "STATE_DIR", tmp_path / "state")
         monkeypatch.delenv("TOPOLI_SESSION", raising=False)
         monkeypatch.delenv("TOPOLI_ACCOUNT", raising=False)
@@ -347,7 +347,7 @@ class TestThreeAccounts:
 
     @pytest.fixture(autouse=True)
     def _vault(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(t, "SKILL_DIR", tmp_path)
+        monkeypatch.setattr(t, "CONFIG_DIR", tmp_path)
         monkeypatch.setattr(t, "REPO_CONFIG", tmp_path / "api.json")
         monkeypatch.setattr(t, "STATE_DIR", tmp_path / "state")
         monkeypatch.setattr(t, "CONFIG_FILE", tmp_path / "state" / "user.json")

@@ -2,7 +2,10 @@
 
 The repository carries no application credentials. A release does: this writes
 TOPOLI_API_ID and TOPOLI_API_HASH, which the workflow takes from the GitHub
-secrets, into the two empty RELEASE_* constants of a copy of the script.
+secrets, into the two empty RELEASE_* constants of a copy of the script. It also
+freezes the inline dependencies at the time of the release (uv's exclude-newer),
+so a package published later, a hijacked one included, never runs beside the
+login key until a new release has been tested with it.
 
     python .github/scripts/release.py v1.2.3 --out dist/topoli_user.py
 """
@@ -12,6 +15,7 @@ import os
 import re
 import sys
 import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -44,6 +48,14 @@ def stamp(source: str, api_id: str, api_hash: str) -> str:
     return source
 
 
+def freeze(source: str, now: datetime) -> str:
+    """The script with its PEP 723 dependencies limited to what existed at `now`."""
+    head, end, rest = source.partition("\n# ///\n")
+    if not end or "# /// script\n" not in head:
+        sys.exit("topoli_user.py has no inline dependency block")
+    return f'{head}\n#\n# [tool.uv]\n# exclude-newer = "{now:%Y-%m-%dT%H:%M:%SZ}"{end}{rest}'
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     p.add_argument("tag", help="the release tag, v<version>")
@@ -54,7 +66,7 @@ def main() -> None:
     check_version(args.tag, source, (ROOT / "pyproject.toml").read_text())
     stamped = stamp(source, os.environ.get("TOPOLI_API_ID", ""), os.environ.get("TOPOLI_API_HASH", ""))
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(stamped)
+    args.out.write_text(freeze(stamped, datetime.now(UTC)))
 
 
 if __name__ == "__main__":

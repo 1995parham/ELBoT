@@ -2,6 +2,9 @@
 
 import importlib.util
 import json
+import re
+import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -44,6 +47,17 @@ def test_a_missing_or_malformed_secret_stops_the_release_without_showing_it(api_
     with pytest.raises(SystemExit) as stop:
         release.stamp((ROOT / "topoli_user.py").read_text(), api_id, api_hash)
     assert "4x2" not in str(stop.value) and "beef" not in str(stop.value)
+
+
+def test_freeze_limits_the_dependencies_to_the_release_date():
+    source = (ROOT / "topoli_user.py").read_text()
+    frozen = release.freeze(source, datetime(2026, 12, 23, 16, tzinfo=UTC))
+    block = re.search(r"(?m)^# /// script$\n((?:^#(?: .*)?$\n)+)^# ///$", frozen)
+    assert block
+    meta = tomllib.loads("\n".join(line[2:] for line in block[1].splitlines()))
+    assert meta["tool"]["uv"]["exclude-newer"] == "2026-12-23T16:00:00Z"
+    assert any(d.startswith("telethon") for d in meta["dependencies"])
+    assert frozen.endswith(source.split("# ///\n", 1)[1])
 
 
 def test_the_tag_must_match_both_versions():

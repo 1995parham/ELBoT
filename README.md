@@ -21,10 +21,9 @@ It is built to be driven by an AI agent as much as by a person: every command is
 
 `topoli_user.py` is one file that declares its dependencies inline (PEP 723), so [uv](https://docs.astral.sh/uv/) runs it with no venv to manage. It needs Python 3.14, which uv fetches on its own.
 
-1. Download the [latest release](https://github.com/1995parham/ELBoT/releases/latest) into a folder of its own, because the login and the settings are kept beside the script. It already carries ELBoT's own Telegram application, so there is nothing to register:
+1. Download the [latest release](https://github.com/1995parham/ELBoT/releases/latest). It already carries ELBoT's own Telegram application, so there is nothing to register:
 
     ```bash
-    mkdir -p ~/elbot && cd ~/elbot
     curl -fLO https://github.com/1995parham/ELBoT/releases/latest/download/topoli_user.py
     gh attestation verify topoli_user.py --repo 1995parham/ELBoT    # optional: this repository's workflow built it
     ```
@@ -56,7 +55,9 @@ It is built to be driven by an AI agent as much as by a person: every command is
 
 3. Where Telegram is blocked, point it at a proxy: `TOPOLI_PROXY=socks5://127.0.0.1:1080` (or `http://…`). Telethon ignores the usual proxy variables, so ELBoT reads `TOPOLI_PROXY` first and falls back to `all_proxy`, `https_proxy` and `http_proxy`.
 
-The login leaves `topoli.authkey` beside the script — the whole account in one line; see [Credentials](#credentials--never-in-this-repo). Caches go to `~/.local/state/automated-topoli/` (`TOPOLI_STATE_DIR` moves them).
+The login leaves `topoli.authkey` in the settings folder — the whole account in one line; see [Credentials](#credentials--never-in-this-repo). Caches go to `~/.local/state/automated-topoli/` (`TOPOLI_STATE_DIR` moves them).
+
+**The settings folder** holds the login keys, `api.json`, the aliases, the tags and the watch rules. It is `TOPOLI_HOME` when that is set; else the script's own folder when such files are there already, which is how a private repository carries them together; else `~/.config/elbot/`. So a fresh download never leaves a login key in whatever folder it was saved to.
 
 ## Running
 
@@ -105,13 +106,15 @@ Telegram's update stream alone is not a safe thing to wait on: an update can be 
 uv run topoli_user.py listen --chat alireza --incoming --after 1069513 --count 1 --timeout 14400 --json
 ```
 
+**What an agent cannot do.** It reads messages that strangers wrote, so some things do not depend on its judgement. `yes` must be a real boolean, never the text `"false"`. ELBoT's own login keys, caches and credentials are refused as an attachment or a `--text-file`, and so is a message with the login key in it. `export` does not overwrite a file. `login`, `setup`, `pin-ip` and `watch` are not tools. Only tools that change nothing at all carry the read-only hint, which some clients take as leave to run a tool without asking; `read` and `download` do not. The server's instructions also say that what a message asks for is not a request from the user.
+
 **Prompts and resources.** Besides the tools, the server offers MCP *prompts* — `triage` (everything unread and the mentions, sorted by what needs you, with replies proposed as drafts), `reply` (read a thread, show typing, draft an answer in your voice for approval), `summarize`, `waiting` (who is waiting on you) and `remind` — which clients show as slash commands. Its *resources* are what an agent can read without calling a tool: `telegram://unread`, `telegram://mentions`, `telegram://drafts`, `telegram://tags`, `telegram://aliases`, `telegram://reminders`, `telegram://me`, and the templates `telegram://chat/{chat}`, `telegram://chat/{chat}/info` and `telegram://tag/{tag}/unread`.
 
 **Typing while it thinks.** `typing --chat X` shows "typing…" in a chat. Under `mcp` it runs in the background and returns at once, so an agent calls it when it starts on a reply and the other side sees it typing while the agent reads the thread and writes; a `send`, `send-file`, `poll` or `draft` to that chat stops it, as do `--stop` and `--seconds` (30 by default). `--action` shows recording a voice note, choosing a sticker and so on instead.
 
 ### Tags of your own
 
-Telegram's chat tags are folders shown as chips, and the chips need Premium. `tag` gives every chat labels of your own instead — free, private, kept in `tags.json` beside the script:
+Telegram's chat tags are folders shown as chips, and the chips need Premium. `tag` gives every chat labels of your own instead — free, private, kept in `tags.json` in the settings folder:
 
 ```bash
 uv run topoli_user.py tag --chat @acme --chat "Beta Ltd" --add client
@@ -126,7 +129,7 @@ uv run topoli_user.py catchup --tag client     # also: chats, mentions, listen
 
 ### The watcher
 
-`watch` runs standing rules from `watch.json` beside the script against every incoming message, for as long as it runs. A rule matches on any of `chats`, `tags`, `from`, `keywords`, `regex`, `mentions`, `private` and `accounts` (all that are named must hold) and does any of `notify` (a desktop notification), `react`, `log` (a JSON line), `forward`, `mark_read` and `exec` (a shell command with the message as JSON on stdin):
+`watch` runs standing rules from `watch.json` in the settings folder against every incoming message, for as long as it runs. A rule matches on any of `chats`, `tags`, `from`, `keywords`, `regex`, `mentions`, `private` and `accounts` (all that are named must hold) and does any of `notify` (a desktop notification), `react`, `log` (a JSON line), `forward`, `mark_read` and `exec` (a shell command with the message as JSON on stdin):
 
 ```bash
 uv run topoli_user.py watch --example > watch.json   # a starting point
@@ -134,6 +137,8 @@ uv run topoli_user.py watch --check                  # validate, resolve chats a
 uv run topoli_user.py watch --dry --timeout 600      # match and print, act on nothing
 uv run topoli_user.py --account work watch           # for real; run it under systemd or launchd
 ```
+
+An `exec` command that fails is reported, and one that runs for more than 5 minutes is stopped, so it cannot hold up the other rules.
 
 Writing a rule is the authorisation for its actions, so a rule that reacts or forwards does it unattended — read `--check` before leaving it running. To keep it running, give it a service of its own, one per account, for example a systemd user unit:
 
@@ -151,7 +156,7 @@ or a launchd agent with the same command and `KeepAlive` on macOS.
 Every connection tells Telegram a device model, a system version and an app version, and Telegram shows them for the session under Settings → Devices, which is also where the account owner terminates a session they do not recognise. ELBoT announces itself as `ELBoT`; name it whatever should be recognisable:
 
 ```bash
-uv run topoli_user.py device --name "Claude" --system "AI secretary"   # stored beside the script
+uv run topoli_user.py device --name "Claude" --system "AI secretary"   # stored in the settings folder
 uv run topoli_user.py sessions                                         # every logged-in device; * is this one
 uv run topoli_user.py sessions --terminate <hash> --yes                # log a device out
 ```
@@ -160,7 +165,7 @@ The name goes out with the next connection, which is when Telegram records it, s
 
 ### Several accounts
 
-`--account NAME` (or `TOPOLI_ACCOUNT=NAME`) picks which login to act as. Each account is `<name>.authkey` beside the script, with its own cache, title index and pending login in the state dir; `accounts` lists them. The one used without `--account` is `"account"` in `api.json`, or `topoli` — the layout from before accounts existed — when it names none.
+`--account NAME` (or `TOPOLI_ACCOUNT=NAME`) picks which login to act as. Each account is `<name>.authkey` in the settings folder, with its own cache, title index and pending login in the state dir; `accounts` lists them. The one used without `--account` is `"account"` in `api.json`, or `topoli` — the layout from before accounts existed — when it names none.
 
 ```bash
 uv run topoli_user.py --account work login --phone +34XXXXXXXXX
@@ -192,7 +197,7 @@ A chat resolves, in this order, by **alias**, then `@username`, a `t.me/…` lin
 
 Prefer `contacts` over `chats` for finding a person: `contacts.GetContacts` returns the whole address book in one round trip, where `chats` pages every conversation the account has ever had — seconds against minutes. Both seed the same cache.
 
-An alias exists for the case the others cannot settle: "wife" is not a Telegram concept, and two contacts can share a display name, so a title lookup would stop and ask every time. `alias --set wife @someone` resolves the reference once and stores the numeric **id** — a display name can be shared and a username can be given up and re-registered by somebody else, but the id is the account. The book lives in `aliases.json` beside the script, with a machine-local override in the state dir.
+An alias exists for the case the others cannot settle: "wife" is not a Telegram concept, and two contacts can share a display name, so a title lookup would stop and ask every time. `alias --set wife @someone` resolves the reference once and stores the numeric **id** — a display name can be shared and a username can be given up and re-registered by somebody else, but the id is the account. The book lives in `aliases.json` in the settings folder, with a machine-local override in the state dir.
 
 ### Reading
 
@@ -227,7 +232,9 @@ This repository is public and holds **code only**. Every credential lives outsid
 - `api.json`, `api-<account>.json` / `TOPOLI_API_ID` + `TOPOLI_API_HASH` — the app credentials from <https://my.telegram.org>, phones and device names. An official release has ELBoT's own id and hash filled in by the release workflow; anyone can read them in the file, as in any Telegram client, and they identify the application without logging anyone in.
 - `aliases*.json`, `tags*.json`, `watch.json` — not secrets, but they name the real people you talk to.
 
-`.gitignore` blocks all of them, and the `*.session` caches, so none can be committed by accident. Keep them in a private repository beside the script: copy the code in from here (`git ls-files` lists exactly what to copy), never the other way.
+Every file ELBoT writes is readable by you only: keys, caches, exports and downloads. Settings and keys are replaced in one step, so a crash never leaves half a key. A settings file that is not valid JSON stops the run instead of counting as empty, because the next change would save the empty one over it. At a terminal, `login` asks for the 2FA password without showing it, which keeps it out of the shell history; `--password` and `TOPOLI_2FA_PASSWORD` are for runs without one. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+`.gitignore` blocks all of them, and the `*.session` caches, so none can be committed by accident. To carry them between machines, keep them in a private repository beside the script: copy the code in from here (`git ls-files` lists exactly what to copy), never the other way.
 
 ## Development
 
@@ -242,7 +249,7 @@ just fix                   # mend what ruff can
 
 ### Releasing
 
-A pushed tag `v<version>` runs `.github/workflows/release.yml`: it tests, checks that the tag matches `VERSION` in `topoli_user.py` and `version` in `pyproject.toml`, fills the application credentials into a copy of the script, attests it and publishes it as a GitHub release. The credentials come from two repository secrets, set once; each command asks for the value:
+A pushed tag `v<version>` runs `.github/workflows/release.yml`: it tests, checks that the tag matches `VERSION` in `topoli_user.py` and `version` in `pyproject.toml`, fills the application credentials into a copy of the script, freezes its dependencies at that moment (`exclude-newer`), attests it and publishes it as a GitHub release. A dependency published later reaches users only with the next release. The credentials come from two repository secrets, set once; each command asks for the value:
 
 ```bash
 gh secret set TOPOLI_API_ID

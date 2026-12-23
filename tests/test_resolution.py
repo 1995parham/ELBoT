@@ -81,9 +81,13 @@ class TestAliases:
     def test_absent_book_is_empty_not_an_error(self):
         assert t.load_aliases() == {}
 
-    def test_corrupt_book_is_ignored_rather_than_fatal(self):
+    def test_a_damaged_book_stops_the_run_and_is_left_alone(self):
+        # Read as empty, "wife" would fall through to a title lookup, and the
+        # next `alias --set` would save the empty book over this one.
         t.ALIAS_REPO.write_text("{ this is not json")
-        assert t.load_aliases() == {}
+        with pytest.raises(SystemExit):
+            t.load_aliases()
+        assert t.ALIAS_REPO.read_text() == "{ this is not json"
 
     def test_keys_are_lowercased_so_lookups_are_case_insensitive(self):
         t.save_aliases({"Wife": {"id": 962896850}}, local=False)
