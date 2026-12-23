@@ -262,7 +262,7 @@ def invocation() -> str:
     return base if default_account() == ACCOUNT else f"{base} --account {ACCOUNT}"
 
 
-VERSION = "0.11.1"
+VERSION = "0.11.2"
 
 #: Set while a command runs with --json, so `die` can answer in the same
 #: format: a caller parsing stdout must get an object, not an empty string.
@@ -2929,7 +2929,9 @@ async def cmd_device(cli, args) -> None:
 
 def authorization_row(a) -> dict:
     return {
-        "hash": a.hash,
+        # Text, not a number: it is 64 bits, and a JSON client that reads numbers
+        # as doubles rounds it to a hash that matches no session.
+        "hash": str(a.hash),
         "current": bool(a.current),
         "device": a.device_model,
         "platform": a.platform,
@@ -2958,7 +2960,7 @@ async def cmd_sessions(cli, args) -> None:
     rows.sort(key=lambda r: (not r["current"], r["active"]), reverse=False)
 
     if args.terminate is not None:
-        hit = next((r for r in rows if r["hash"] == args.terminate), None)
+        hit = next((r for r in rows if r["hash"] == args.terminate.strip()), None)
         if hit is None:
             die(f"no session with hash {args.terminate}. Run `sessions` to list them.")
         if hit["current"]:
@@ -2969,7 +2971,7 @@ async def cmd_sessions(cli, args) -> None:
         if not args.yes:
             dry_run(args, {"terminate": hit}, "DRY RUN — nothing changed. Re-run with --yes to log it out.")
             return
-        await cli(ResetAuthorizationRequest(hash=args.terminate))
+        await cli(ResetAuthorizationRequest(hash=int(hit["hash"])))
         result(args, {"dry_run": False, "terminated": hit}, f"logged out: {hit['device']}")
         return
 
@@ -5439,7 +5441,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(fn=cmd_device, offline=True)
 
     sp = sub.add_parser("sessions", help="every device logged in to the account; log one out")
-    sp.add_argument("--terminate", type=int, metavar="HASH", help="log out the session with this hash")
+    sp.add_argument("--terminate", metavar="HASH", help="log out the session with this hash, copied exactly")
     sp.add_argument("--yes", action="store_true", help="actually log it out (otherwise dry run)")
     sp.set_defaults(fn=cmd_sessions)
 
