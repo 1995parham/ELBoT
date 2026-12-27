@@ -4,6 +4,12 @@ What a user of ELBoT notices, from version 0.14 on. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-27
+
+### Added
+
+- `ELBOT_ASK=0`: the MCP server does not ask you before a write, for a client that already asks for the tools you chose. The `confirm` token of the preview stays necessary.
+
 ## [0.14.0] - 2026-12-27
 
 ### Added

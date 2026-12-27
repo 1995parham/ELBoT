@@ -316,7 +316,7 @@ def invocation() -> str:
     return base if default_account() == ACCOUNT else f"{base} --account {ACCOUNT}"
 
 
-VERSION = "0.14.0"
+VERSION = "0.14.1"
 
 #: Set while a command runs with --json, so `die` can answer in the same
 #: format: a caller parsing stdout must get an object, not an empty string.
@@ -5568,6 +5568,12 @@ async def read_resource(cli, parser, uri: str) -> dict:
     return {"contents": [{"uri": uri, "mimeType": "application/json", "text": res["content"][0]["text"]}]}
 
 
+def asking() -> bool:
+    """Whether the server may ask the user before a write. ELBOT_ASK=0 turns it off, for a user
+    whose client already asks for the tools they chose; any other value leaves it on."""
+    return os.environ.get("ELBOT_ASK", "").strip().lower() not in {"0", "false", "no"}
+
+
 def can_ask(ctx) -> bool:
     """Whether the client can show the user a form. An empty elicitation capability means it can;
     one that names only `url` cannot."""
@@ -5577,11 +5583,12 @@ def can_ask(ctx) -> bool:
 
 
 async def approved_call(cli, parser, ctx, params) -> dict | InputRequiredResult:
-    """One tool call; a write goes out only when the user accepts it, if the client can ask them.
+    """One tool call; a write goes out only when the user accepts it, if the client can ask them
+    and ELBOT_ASK does not turn that off.
 
     The server asks, with the preview it made itself, so an agent that a message
     has misled cannot answer for the user, and its own `confirm` does not count.
-    A client that cannot ask leaves the `confirm` token of the dry run, which
+    Without the question there is still the `confirm` token of the dry run, which
     `go_ahead` checks. The answer is bound to the preview by that same token: a
     legacy client is asked during the call, a newer one (2026-07-28) gets the
     question as the result and repeats the call with the answer.
@@ -5591,7 +5598,8 @@ async def approved_call(cli, parser, ctx, params) -> dict | InputRequiredResult:
     name, arguments = params.name, dict(params.arguments or {})
     legacy = ctx.session.can_send_request
     modern = ctx.protocol_version in MODERN_PROTOCOLS
-    if arguments.get("yes") is not True or not can_ask(ctx) or not (legacy or modern):
+    ask_first = asking() and can_ask(ctx) and (legacy or modern)
+    if arguments.get("yes") is not True or not ask_first:
         return await call_tool(cli, parser, name, arguments)
 
     preview = await call_tool(cli, parser, name, {**arguments, "yes": False, "confirm": None})

@@ -256,6 +256,21 @@ class TestApproval:
         res, asked = self.send("decline", mode, confirm=t.confirm_token(args, {"text": "hi"}))
         assert res.is_error and sent == [] and len(asked) == 1
 
+    @pytest.mark.parametrize("mode", ["legacy", "auto"])
+    def test_the_question_can_be_turned_off_but_not_the_token(self, sent, mode, monkeypatch):
+        monkeypatch.setenv("ELBOT_ASK", "0")
+        res, asked = self.send("accept", mode)
+        assert res.is_error and "confirm" in res.content[0].text and sent == []
+        args = t.build_parser().parse_args(["send", "--chat", "wife", "--text", "hi"])
+        res, again = self.send("decline", mode, confirm=t.confirm_token(args, {"text": "hi"}))
+        assert not res.is_error and sent == ["hi"] and asked == again == []
+
+    @pytest.mark.parametrize("value", ["", "1", "off?"])
+    def test_any_other_value_leaves_the_question_on(self, sent, value, monkeypatch):
+        monkeypatch.setenv("ELBOT_ASK", value)
+        res, asked = self.send("decline", "auto")
+        assert res.is_error and len(asked) == 1 and sent == []
+
     def test_a_client_that_cannot_ask_needs_the_token(self, sent):
         async def ask(client):
             refused = await client.call_tool("send", {"chat": "wife", "text": "hi", "yes": True})
