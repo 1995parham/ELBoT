@@ -4,6 +4,8 @@ What a user of ELBoT notices, from version 0.14 on. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-27
+
 ### Added
 
 - `ELBOT_READONLY=1`: the MCP server offers only the tools that read, so an agent cannot write at all.
