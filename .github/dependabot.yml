@@ -1,9 +1,8 @@
 ---
 # REF: https://docs.github.com/en/code-security/supply-chain-security/keeping-your-actions-up-to-date-with-dependabot
 #
-# Only the actions are watched. The python dependencies are floors (`>=`) with
-# no lock committed, so uv already resolves them to latest on every run and
-# there is nothing for dependabot to bump.
+# The actions and uv.lock. A user of the script never sees the lock: uv resolves the inline
+# dependencies of elbot.py by itself, up to the date a release froze them at.
 
 version: 2
 updates:
@@ -12,5 +11,9 @@ updates:
       # Look for `.github/workflows` in the `root` directory
       directory: "/"
       # Check for updates once a week
+      schedule:
+          interval: "weekly"
+    - package-ecosystem: "uv"
+      directory: "/"
       schedule:
           interval: "weekly"

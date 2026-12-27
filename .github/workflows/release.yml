@@ -35,8 +35,12 @@ jobs:
                   enable-cache: false
                   python-version: "3.14"
 
-            - name: Run pytest
-              run: uv run pytest
+            # The released file takes the newest versions of this moment (exclude-newer), not the
+            # lock, so those are what the tests must run on.
+            - name: Run pytest on the newest dependencies
+              run: |
+                  uv sync --upgrade
+                  uv run --no-sync pytest
 
             - name: Check the version and fill in the application credentials
               env:
