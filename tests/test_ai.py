@@ -10,6 +10,8 @@ import asyncio
 import json
 
 import pytest
+from mcp import Client, MCPError
+from mcp.types import ElicitResult
 
 import elbot as t
 
@@ -109,33 +111,65 @@ def config(tmp_path, monkeypatch):
     return tmp_path
 
 
+def served(ask, cli=None, **kw):
+    """What `ask(client)` returns from an in-process MCP client on the real server."""
+
+    async def go():
+        async with Client(t.build_server(cli, t.build_parser()), **kw) as client:
+            return await ask(client)
+
+    return asyncio.run(go())
+
+
 class TestMcp:
-    def handle(self, msg, parser):
-        return asyncio.run(t.mcp_handle(None, parser, t.tool_specs(parser), msg))
+    def test_the_server_names_itself_and_carries_the_rules(self):
+        async def ask(client):
+            return client.server_info, client.instructions
 
-    def test_initialize_names_the_server_and_carries_the_rules(self, parser):
-        res = self.handle(
-            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}, parser
-        )
-        assert res["result"]["protocolVersion"] == "2025-03-26"
-        assert res["result"]["serverInfo"]["name"] == "elbot"
-        assert "DRY RUN" in res["result"]["instructions"]
+        info, instructions = served(ask)
+        assert (info.name, info.version) == ("elbot", t.VERSION)
+        assert "DRY RUN" in instructions
 
-    def test_an_unknown_protocol_gets_the_newest(self, parser):
-        res = self.handle(
-            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "1999"}}, parser
-        )
-        assert res["result"]["protocolVersion"] == t.MCP_PROTOCOLS[0]
+    def test_tools_list(self):
+        tools = served(lambda c: c.list_tools()).tools
+        assert {"send", "draft", "catchup"} <= {tool.name for tool in tools}
+        assert next(x for x in tools if x.name == "history").annotations.read_only_hint is True
 
-    def test_notifications_get_no_answer(self, parser):
-        assert self.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, parser) is None
+    def test_a_call_over_the_wire(self, config):
+        res = served(lambda c: c.call_tool("device", {}))
+        assert not res.is_error and "ELBoT" in res.content[0].text
 
-    def test_tools_list(self, parser):
-        res = self.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, parser)
-        assert {"send", "draft", "catchup"} <= {tool["name"] for tool in res["result"]["tools"]}
+    def test_an_unknown_tool_is_a_failed_call(self):
+        assert served(lambda c: c.call_tool("login", {})).is_error
 
-    def test_unknown_methods_are_json_rpc_errors(self, parser):
-        assert self.handle({"jsonrpc": "2.0", "id": 3, "method": "nope"}, parser)["error"]["code"] == -32601
+    @pytest.mark.parametrize(
+        "ask",
+        [lambda c: c.get_prompt("nope"), lambda c: c.read_resource("telegram://nope")],
+        ids=["prompt", "resource"],
+    )
+    def test_an_unknown_prompt_or_resource_says_so(self, ask):
+        async def failing(client):
+            with pytest.raises(MCPError, match="unknown"):
+                await ask(client)
+
+        served(failing)
+
+    def test_calls_run_one_at_a_time(self, parser, monkeypatch):
+        running = []
+
+        async def slow(*_):
+            running.append(1)
+            assert len(running) == 1
+            await asyncio.sleep(0.01)
+            running.pop()
+            return {}
+
+        monkeypatch.setattr(t, "run_tool", slow)
+
+        async def both():
+            await asyncio.gather(*(t.call_tool(None, parser, "x", {}) for _ in range(3)))
+
+        asyncio.run(both())
 
     def test_a_call_returns_the_json_result(self, parser, config):
         res = asyncio.run(t.call_tool(None, parser, "device", {}))
@@ -172,19 +206,66 @@ class TestMcp:
         asyncio.run(t.call_tool(cli, parser, "send", {"chat": "me"}))
         assert cli.connects == 1
 
-    def test_a_broken_handler_is_a_json_rpc_error_not_a_dead_server(self, parser, monkeypatch):
-        async def boom(*_):
-            raise OSError("network is unreachable")
-
-        monkeypatch.setattr(t, "call_tool", boom)
-        msg = {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "whoami"}}
-        reply = asyncio.run(t.mcp_reply(None, parser, [], msg))
-        assert reply is not None
-        assert reply["error"]["code"] == -32603 and "network is unreachable" in reply["error"]["message"]
-
     def test_json_errors_are_switched_off_again(self, parser):
         asyncio.run(t.call_tool(None, parser, "send", {"chat": "me"}))
         assert t.JSON_ERRORS is False
+
+
+class TestApproval:
+    """With a client that can ask, only the user's answer lets a write out."""
+
+    @pytest.fixture
+    def sent(self, monkeypatch):
+        monkeypatch.setattr(t, "IN_MCP", True)
+        out = []
+
+        async def cmd_send(cli, args):
+            t.say(args, f"about to send {args.text} to {args.chat}")
+            if t.go_ahead(args, {"text": args.text}, "DRY RUN"):
+                out.append(args.text)
+                t.result(args, {"dry_run": False})
+
+        monkeypatch.setattr(t, "cmd_send", cmd_send)
+        return out
+
+    @staticmethod
+    def send(action, mode, **extra):
+        asked = []
+
+        async def answer(_context, params):
+            asked.append(params.message)
+            return ElicitResult(action=action, content={} if action == "accept" else None)
+
+        arguments = {"chat": "wife", "text": "hi", "yes": True, **extra}
+        return served(lambda c: c.call_tool("send", arguments), mode=mode, elicitation_callback=answer), asked
+
+    @pytest.mark.parametrize("mode", ["legacy", "auto"])
+    def test_an_accepted_question_sends_what_it_showed(self, sent, mode):
+        res, asked = self.send("accept", mode)
+        assert not res.is_error and sent == ["hi"] and asked == ["about to send hi to wife"]
+
+    @pytest.mark.parametrize("mode", ["legacy", "auto"])
+    @pytest.mark.parametrize("action", ["decline", "cancel"])
+    def test_a_refused_question_sends_nothing(self, sent, mode, action):
+        res, _ = self.send(action, mode)
+        assert res.is_error and sent == []
+
+    @pytest.mark.parametrize("mode", ["legacy", "auto"])
+    def test_a_token_does_not_replace_the_answer(self, sent, mode):
+        args = t.build_parser().parse_args(["send", "--chat", "wife", "--text", "hi"])
+        res, asked = self.send("decline", mode, confirm=t.confirm_token(args, {"text": "hi"}))
+        assert res.is_error and sent == [] and len(asked) == 1
+
+    def test_a_client_that_cannot_ask_needs_the_token(self, sent):
+        async def ask(client):
+            refused = await client.call_tool("send", {"chat": "wife", "text": "hi", "yes": True})
+            dry = await client.call_tool("send", {"chat": "wife", "text": "hi"})
+            token = json.loads(dry.content[0].text)["confirm"]
+            arguments = {"chat": "wife", "text": "hi", "yes": True, "confirm": token}
+            return refused, await client.call_tool("send", arguments)
+
+        refused, done = served(ask)
+        assert refused.is_error and not done.is_error and sent == ["hi"]
 
 
 class TestDevice:
@@ -292,16 +373,13 @@ class TestMediaRow:
 
 
 class TestCachePath:
-    def test_the_named_cache_when_free_and_a_private_one_when_held(self, tmp_path, monkeypatch):
+    def test_the_named_cache_when_free_and_a_private_one_when_held(self, tmp_path, monkeypatch, locks):
         monkeypatch.setattr(t, "STATE_DIR", tmp_path)
         monkeypatch.setattr(t, "SESSION", tmp_path / "main.session")
-        monkeypatch.setattr(t, "_HELD", [])
         first = t.cache_path("mcp")
         second = t.cache_path("mcp")  # the first lock is still held by this process's open file
         assert first.name == "main-mcp.session"
         assert second != first and "mcp-" in second.name
-        for lock in t._HELD:
-            lock.close()
 
 
 class TestAccounts:

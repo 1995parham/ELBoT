@@ -21,7 +21,7 @@ from telethon.tl.functions.messages import (
     ReadDiscussionRequest,
     ReadMessageContentsRequest,
 )
-from telethon.tl.types import Channel, ChatPhotoEmpty, User
+from telethon.tl.types import Channel, Chat, ChatPhotoEmpty, User
 
 import elbot as t
 
@@ -87,7 +87,7 @@ def chats(monkeypatch):
     known = {"pod": forum(), "alireza": person()}
     topics = [topic(1, "General", last=500), topic(12, "Bayat Group", last=900, unread=3), topic(34, "Platform", 700)]
 
-    async def resolve(cli, ref):
+    async def resolve(cli, ref, partial=False):
         return known[ref]
 
     async def fetch_topics(cli, entity):
@@ -230,3 +230,48 @@ class TestParserAndTool:
     def test_a_tool_call_becomes_the_same_command_line(self):
         argv = t.tool_argv(t.build_parser(), "read", {"chat": ["pod"], "until": 9, "topic": "Bayat"})
         assert argv == ["read", "--chat", "pod", "--until", "9", "--topic", "Bayat", "--json"]
+
+
+class TestCatchupRead:
+    """`catchup --read` acknowledges what it showed, never a message nobody has seen."""
+
+    @pytest.fixture
+    def run(self, monkeypatch):
+        marked, cleared = [], []
+
+        async def clear(cli, entity, upto, top_msg_id=None):
+            cleared.append((entity.id, upto))
+
+        monkeypatch.setattr(t, "clear_mentions_upto", clear)
+        monkeypatch.setattr(t, "tags_of", lambda _: [])
+
+        def go(unread: int, max_per_chat: int):
+            chat = Chat(id=5, title="Ops", photo=ChatPhotoEmpty(), participants_count=0, date=None, version=0)
+
+            class Client:
+                async def get_me(self):
+                    return SimpleNamespace(id=1)
+
+                async def iter_dialogs(self, limit=None):
+                    yield SimpleNamespace(entity=chat, unread_count=unread)
+
+                async def iter_messages(self, entity, limit):
+                    for i in range(100, 100 - limit, -1):
+                        yield SimpleNamespace(id=i, date=None, sender_id=7, text="hi")
+
+                async def send_read_acknowledge(self, entity, **kw):
+                    marked.append((entity.id, kw))
+
+            argv = ["catchup", "--read", "--json", "--max-per-chat", str(max_per_chat)]
+            asyncio.run(t.cmd_catchup(Client(), t.build_parser().parse_args(argv)))
+            return marked, cleared
+
+        return go
+
+    def test_the_mark_stops_at_the_newest_message_shown(self, run):
+        marked, cleared = run(3, 20)
+        assert marked == [(5, {"max_id": 100, "clear_mentions": False})] and cleared == [(5, 100)]
+
+    def test_a_chat_that_was_cut_stays_unread(self, run, capsys):
+        assert run(30, 20) == ([], [])
+        assert "10 older not shown" in capsys.readouterr().err

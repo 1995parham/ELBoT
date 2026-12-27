@@ -39,6 +39,7 @@ class Client:
             return SimpleNamespace(authorizations=self.devices)
         assert isinstance(request, ResetAuthorizationRequest)
         self.reset.append(request.hash)
+        return None
 
 
 def call(cli, **arguments) -> dict:

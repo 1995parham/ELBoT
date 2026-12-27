@@ -11,6 +11,7 @@ dependencies = [
     "telethon>=1.46",
     "python-socks[asyncio]>=2.4",
     "qrcode>=8.0",
+    "mcp>=2.3,<3",
 ]
 
 [project.urls]
@@ -19,20 +20,61 @@ Repository = "https://github.com/1995parham/elbot"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "pytest-cov>=7.1",
     "ruff>=0.17.3",
     "ty>=0.0.101",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = ["-q", "-ra"]
+strict = true
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["elbot"]
+branch = true
+
+[tool.coverage.report]
+skip_covered = true
+fail_under = 54
 
 [tool.ruff]
 target-version = "py314"
 line-length = 120
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4"]
+select = [
+    "A",
+    "B",
+    "BLE",
+    "C4",
+    "DTZ",
+    "E",
+    "ERA",
+    "F",
+    "FURB",
+    "I",
+    "LOG",
+    "N",
+    "PERF",
+    "PIE",
+    "PT",
+    "PTH",
+    "RET",
+    "RUF",
+    "S",
+    "SIM",
+    "TC",
+    "UP",
+    "W",
+]
+# PT018: a test may check one outcome with "and"; S101: an assert here narrows a type
+ignore = ["PT018", "S101"]
+allowed-confusables = ["›"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S"]
 
 [tool.ty.environment]
 python-version = "3.14"

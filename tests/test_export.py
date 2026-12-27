@@ -6,6 +6,7 @@ network: the client is a stub that writes a file or fails on demand.
 """
 
 import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -29,8 +30,7 @@ class Client:
         if self.fail:
             self.fail -= 1
             raise TimeoutError("timed out")
-        with open(file, "wb") as out:
-            out.write(b"x" * msg.file.size)
+        Path(file).write_bytes(b"x" * msg.file.size)
         return file
 
 

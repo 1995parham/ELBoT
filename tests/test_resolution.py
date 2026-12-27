@@ -221,14 +221,27 @@ class TestResolveByTitle:
 
     def test_a_single_match_resolves_after_one_scan(self):
         cli = self._client(chat(1, "Ops Team"), chat(2, "Life Planning"))
-        assert asyncio.run(t.resolve(cli, "Life")).id == 2
+        assert asyncio.run(t.resolve(cli, "Life", partial=True)).id == 2
+
+    def test_a_write_needs_the_whole_title(self, capsys):
+        cli = self._client(chat(1, "Ops Team"), chat(2, "Ali Work"))
+        t.save_index({"2": t.entity_row(chat(2, "Ali Work"))})
+        with pytest.raises(SystemExit):
+            asyncio.run(t.resolve(cli, "Ali"))
+        assert "2 Ali Work" in capsys.readouterr().err
+        assert asyncio.run(t.resolve(cli, "ali work")).id == 2
+
+    def test_a_write_finds_the_exact_title_the_cache_does_not_know(self):
+        cli = self._client(chat(2, "Ali Work"), chat(3, "Ali"))
+        t.save_index({"2": t.entity_row(chat(2, "Ali Work"))})
+        assert asyncio.run(t.resolve(cli, "Ali")).id == 3
 
     def test_an_ambiguous_title_asks_instead_of_taking_the_first(self):
         # This is the one that cannot be taken back: the old fallback broke on
         # the first dialog whose name merely contained the text.
         cli = self._client(chat(1, "Ops Team"), chat(2, "Ops Team Archive"))
         with pytest.raises(SystemExit):
-            asyncio.run(t.resolve(cli, "Ops"))
+            asyncio.run(t.resolve(cli, "Ops", partial=True))
 
     def test_no_match_at_all_exits(self):
         cli = self._client(chat(1, "Ops Team"))

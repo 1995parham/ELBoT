@@ -88,11 +88,11 @@ uv run elbot.py send --chat "Some Group" --quote --text "$(cat note.txt)"
 `mcp` serves every command as a tool over the Model Context Protocol on stdio. The tool list is generated from the argument parser, so each flag is a typed parameter and nothing is described twice:
 
 ```bash
-claude mcp add elbot -- uv run /path/to/elbot.py mcp                       # Claude Code
+claude mcp add elbot -e ELBOT_UPLOAD_DIR=~/Telegram -- uv run /path/to/elbot.py mcp   # Claude Code; files may be sent from that folder
 claude mcp add elbot-work -- uv run /path/to/elbot.py --account work mcp   # a second account
 ```
 
-One connection stays open for the whole session, so a tool call is one round trip to Telegram rather than a fresh handshake. The server hands the agent its rules in the MCP `instructions`: call a write without `yes` first, show the person the recipient and the text, and only then call it again with `yes: true` — or, when a reply has not been approved, put it in the chat's input box with `draft` for the person to send themselves.
+One connection stays open for the whole session, so a tool call is one round trip to Telegram rather than a fresh handshake. The server hands the agent its rules in the MCP `instructions`: call a write without `yes` first, show the person the recipient and the text, and only then repeat the call with `yes: true` and the `confirm` token of the preview — or, when a reply has not been approved, put it in the chat's input box with `draft` for the person to send themselves.
 
 `schema` prints the same tool list for frameworks that are not MCP: `--format openai` for OpenAI-style function definitions, `--format anthropic` for the Messages API `tools` array.
 
@@ -106,7 +106,7 @@ Telegram's update stream alone is not a safe thing to wait on: an update can be 
 uv run elbot.py listen --chat alireza --incoming --after 1069513 --count 1 --timeout 14400 --json
 ```
 
-**What an agent cannot do.** It reads messages that strangers wrote, so some things do not depend on its judgement. `yes` must be a real boolean, never the text `"false"`. ELBoT's own login keys, caches and credentials are refused as an attachment or a `--text-file`, and so is a message with the login key in it. `export` does not overwrite a file. `login`, `setup`, `pin-ip` and `watch` are not tools. Only tools that change nothing at all carry the read-only hint, which some clients take as leave to run a tool without asking; `read` and `download` do not. The server's instructions also say that what a message asks for is not a request from the user.
+**What an agent cannot do.** It reads messages that strangers wrote, so some things do not depend on its judgement. `yes` must be a real boolean, never the text `"false"`, and it needs the `confirm` token that the dry run returned: a hash of the command, its arguments, the resolved chat and the content of each file. So an agent cannot write in one step, and a write that differs from its preview is refused. The token does not prove that a person saw the preview, so when the MCP client can show a question ([elicitation](https://modelcontextprotocol.io/specification/2025-06-18/client/elicitation)), the server asks you itself, with the chat and the exact text, and only your answer counts. Files (`send_file`, `text_file`, a new photo) come only from the folder in `ELBOT_UPLOAD_DIR`, with symlinks resolved, and none are sent while it is not set. ELBoT's own login keys, caches and credentials are refused as an attachment or a `--text-file`, and so is a message with the login key in it. `export` does not overwrite a file. `login`, `setup`, `pin-ip` and `watch` are not tools. Only tools that change nothing at all carry the read-only hint, which some clients take as leave to run a tool without asking; `read` and `download` do not. The server's instructions also say that what a message asks for is not a request from the user.
 
 **Prompts and resources.** Besides the tools, the server offers MCP *prompts* — `triage` (everything unread and the mentions, sorted by what needs you, with replies proposed as drafts), `reply` (read a thread, show typing, draft an answer in your voice for approval), `summarize`, `waiting` (who is waiting on you) and `remind` — which clients show as slash commands. Its *resources* are what an agent can read without calling a tool: `telegram://unread`, `telegram://mentions`, `telegram://drafts`, `telegram://tags`, `telegram://aliases`, `telegram://reminders`, `telegram://me`, and the templates `telegram://chat/{chat}`, `telegram://chat/{chat}/info` and `telegram://tag/{tag}/unread`.
 
@@ -139,6 +139,10 @@ uv run elbot.py --account work watch           # for real; run it under systemd 
 ```
 
 An `exec` command that fails is reported, and one that runs for more than 5 minutes is stopped, so it cannot hold up the other rules.
+
+`from` takes an `@username`, a numeric id or a whole name. Prefer the first two: anyone can choose any display name. A name in `chats` is an alias, a username, an id or a whole title.
+
+Telegram's update stream can lose a message, so `watch` also reads the history of every chat that a rule names or tags, every `--poll` seconds (60 by default, 0 turns it off), and handles each message once. A rule for every chat, such as `mentions` alone, has only the stream; after a dropped connection `watch` asks Telegram for what it missed.
 
 Writing a rule is the authorisation for its actions, so a rule that reacts or forwards does it unattended — read `--check` before leaving it running. To keep it running, give it a service of its own, one per account, for example a systemd user unit:
 
@@ -193,7 +197,7 @@ A revoked key fails before any command runs, `login` included; the error says to
 
 ### Finding the right chat
 
-A chat resolves, in this order, by **alias**, then `@username`, a `t.me/…` link, a numeric id, the shortcut `me` (your Saved Messages), or its **title**. Titles come from a cache that `chats` and `contacts` refresh, so repeat lookups skip the live dialog scan.
+A chat resolves, in this order, by **alias**, then `@username`, a `t.me/…` link, a numeric id, the shortcut `me` (your Saved Messages), or its **title**. The commands that only read a chat (`history`, `search`, `info`, `export`, …) take a part of a title; every other command needs the whole title, and otherwise stops with the candidates, so a message never goes to the one chat that happened to contain the word. Titles come from a cache that `chats` and `contacts` refresh, so repeat lookups skip the live dialog scan.
 
 Prefer `contacts` over `chats` for finding a person: `contacts.GetContacts` returns the whole address book in one round trip, where `chats` pages every conversation the account has ever had — seconds against minutes. Both seed the same cache.
 
@@ -201,7 +205,7 @@ An alias exists for the case the others cannot settle: "wife" is not a Telegram 
 
 ### Reading
 
-`catchup` is the "what did I miss" command: Telegram already tracks how many messages are unread per chat, so it reads exactly that many rather than making you guess a `--limit`. Nothing is marked read unless you pass `--read` — seeing a message and acknowledging it are different acts, and the second is visible to the other side.
+`catchup` is the "what did I miss" command: Telegram already tracks how many messages are unread per chat, so it reads exactly that many rather than making you guess a `--limit`. Nothing is marked read unless you pass `--read` — seeing a message and acknowledging it are different acts, and the second is visible to the other side. `--read` acknowledges only what it showed: a message that arrives meanwhile keeps its badge, and a chat with more unread messages than `--max-per-chat` stays unread, with a note.
 
 `read --chat X` marks a whole chat read. After handling messages, acknowledge only what was handled: `read --chat X --until N` marks read up to and including message `N`, so anything that arrived meanwhile keeps its badge, and prints how many messages are still unread. In a forum, `read --chat G --topic T` (an id, a title, or `general`, resolved as `send --topic` does) marks one topic read up to its newest message, or up to `--until N`, and leaves every other topic unread. Both name a point inside one chat, so they take exactly one `--chat`. They clear only the @mentions at or below that message, never later ones. `--unread` combines with neither, because Telegram's unread mark is a flag on the whole dialog. Telegram never moves a read mark backwards, so an `--until` below it changes nothing; the unread count in the output shows what is actually pending.
 
@@ -245,11 +249,11 @@ Until version 0.13 the script was `topoli_user.py`. Change the file name in your
 ```bash
 uv sync                    # create the environment from pyproject
 just hooks                 # once per clone: run `just check` before every commit
-just check                 # what CI runs: ruff, ruff format, ty (warnings fail), pytest
+just check                 # what CI runs: ruff, ruff format, ty (warnings fail), pytest with its coverage floor
 just fix                   # mend what ruff can
 ```
 
-`ruff` lints and checks formatting, `ty` type-checks, and `pytest` needs no network: it covers the code whose bugs would be silent or would reach the wrong person — message formatting (UTF-16 entity offsets, which fail silently across emoji and Persian), chat resolution and the alias book, account selection and key isolation, the MCP tool schema and the JSON-RPC round trip, prompts and resources, the watcher's rule matching, tags, durations and polls. All of it runs in CI on every push and pull request. The project targets Python 3.14, so it leans on what that release added — annotations are lazy by default (PEP 649), and `except` takes an unparenthesised list of exception types (PEP 758).
+`ruff` lints and checks formatting, `ty` type-checks, and `pytest` needs no network: it covers the code whose bugs would be silent or would reach the wrong person — message formatting (UTF-16 entity offsets, which fail silently across emoji and Persian), chat resolution and the alias book, account selection and key isolation, the MCP tool schema, the server and its approvals, prompts and resources, the watcher's rule matching, tags, durations and polls. All of it runs in CI on Linux and macOS, on every push and pull request, with the versions of `uv.lock`; each week a run takes the newest versions instead. A change that a user notices gets a line in [CHANGELOG.md](CHANGELOG.md). The project targets Python 3.14, so it leans on what that release added — annotations are lazy by default (PEP 649), and `except` takes an unparenthesised list of exception types (PEP 758).
 
 ### Releasing
 

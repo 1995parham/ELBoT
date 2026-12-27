@@ -16,7 +16,7 @@ types:
 
 # The test suite (offline, no Telegram)
 test:
-    uv run pytest
+    uv run pytest --cov
 
 # Mend what ruff can: fixable lint rules, then formatting
 fix:

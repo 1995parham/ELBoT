@@ -1,0 +1,24 @@
+# Changelog
+
+What a user of ELBoT notices, from version 0.14 on. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Older versions are described in the [releases](https://github.com/1995parham/elbot/releases).
+
+## [Unreleased]
+
+### Added
+
+- Over MCP, the server asks you itself before a write, with the chat and the exact text, when the client can show a question (MCP elicitation). Only your answer lets the write out.
+- `watch --poll`: the watcher also reads the history of the chats its rules name or tag (every 60 seconds), so a message that Telegram's update stream loses is still handled, and handled once.
+
+### Changed
+
+- Over MCP, a write needs the `confirm` token of its dry run, unless you were asked. A call that differs from the preview is refused.
+- Over MCP, files are sent only from the folder in `ELBOT_UPLOAD_DIR`, and none while it is not set.
+- A command that changes something takes only a whole chat title, never a part of one. An alias, a username, a link and an id work as before.
+- `catchup --read` marks read only what it showed. A chat with more unread messages than `--max-per-chat` stays unread.
+- In a `watch` rule, `from` matches an `@username`, an id or a whole name, never a part of a name.
+- The MCP server runs on the official MCP SDK, and also speaks the protocol of 2026-07-28.
+
+### Fixed
+
+- `listen` lost messages when more than 100 arrived between two reads of the history, or when the read of one chat failed after another chat was read.
+- `text_file: "-"` over MCP read the protocol stream and hung the server.

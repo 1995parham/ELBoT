@@ -10,6 +10,7 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from mcp import Client
 
 import elbot as t
 
@@ -51,10 +52,9 @@ class TestTags:
         assert json.loads(capsys.readouterr().out) == [{"tag": "client", "chats": 1}]
 
 
-def watched(text="hello", outgoing=False, chat_id=10, private=True, mentioned=False, sender="Ali (@ali)"):
-    return t.Watched(
-        {"text": text, "outgoing": outgoing, "sender": sender}, chat_id, "Chat", private, mentioned, [sender]
-    )
+def watched(text="hello", outgoing=False, chat_id=10, private=True, mentioned=False, name="Ali", username="ali"):
+    row = {"text": text, "outgoing": outgoing, "sender": name, "sender_id": 7}
+    return t.Watched(row, chat_id, "Chat", private, mentioned, sender_name=name, username=username)
 
 
 class TestRuleMatches:
@@ -86,6 +86,16 @@ class TestRuleMatches:
         assert t.rule_matches({"mentions": True}, watched(mentioned=True), None, None)
         assert t.rule_matches({"from": ["@ali"]}, watched(), None, None)
         assert not t.rule_matches({"from": ["reza"]}, watched(), None, None)
+
+    @pytest.mark.parametrize("who", ["@ALI", "ali", "Ali", 7])
+    def test_from_takes_a_username_a_whole_name_or_an_id(self, who):
+        assert t.rule_matches({"from": [who]}, watched(), None, None)
+
+    @pytest.mark.parametrize(
+        ("who", "name"), [("@parham", "@parham"), ("@parham", "Not @parham"), ("ali", "Ali Karimi"), ("123", "123")]
+    )
+    def test_a_display_name_cannot_pose_as_the_sender(self, who, name):
+        assert not t.rule_matches({"from": [who]}, watched(name=name, username=None), None, None)
 
     def test_regex(self):
         assert t.rule_matches({"regex": r"INV-\d+"}, watched("see inv-42"), None, None)
@@ -171,21 +181,24 @@ class TestPromptsAndResources:
             parser.parse_args(t.tool_argv(parser, tool, arguments))
 
     def test_unknown_resources_are_refused(self):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="unknown resource"):
             t.resource_call("telegram://nope")
 
     def test_mcp_lists_prompts_and_resources(self):
-        parser = t.build_parser()
+        async def ask():
+            async with Client(t.build_server(None, t.build_parser())) as client:
+                return (
+                    await client.list_prompts(),
+                    await client.list_resources(),
+                    await client.list_resource_templates(),
+                    await client.get_prompt("reply", {"chat": "wife"}),
+                )
 
-        def ask(method):
-            return asyncio.run(t.mcp_handle(None, parser, [], {"jsonrpc": "2.0", "id": 1, "method": method}))
-
-        assert {p["name"] for p in ask("prompts/list")["result"]["prompts"]} >= {"triage", "reply", "remind"}
-        assert any(r["uri"] == "telegram://unread" for r in ask("resources/list")["result"]["resources"])
-        assert ask("resources/templates/list")["result"]["resourceTemplates"]
-        init = asyncio.run(t.mcp_handle(None, parser, [], {"jsonrpc": "2.0", "id": 1, "method": "initialize"}))
-        assert init is not None
-        assert set(init["result"]["capabilities"]) == {"tools", "prompts", "resources"}
+        prompts, resources, templates, reply = asyncio.run(ask())
+        assert {p.name for p in prompts.prompts} >= {"triage", "reply", "remind"}
+        assert any(str(r.uri) == "telegram://unread" for r in resources.resources)
+        assert templates.resource_templates
+        assert "wife" in reply.messages[0].content.text
 
 
 def test_typing_stops_quietly_when_nothing_runs():

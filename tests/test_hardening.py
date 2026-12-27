@@ -8,13 +8,18 @@ import asyncio
 import json
 import os
 import stat
+import subprocess
 import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from telethon.tl.types import Chat, ChatPhotoEmpty
 
 import elbot as t
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 @pytest.fixture
@@ -101,9 +106,8 @@ def test_a_damaged_tag_book_is_never_saved_over(home):
     assert "Acme" in t.TAGS_FILE.read_text()
 
 
-def test_the_key_registry_never_holds_the_command_line(home, monkeypatch):
+def test_the_key_registry_never_holds_the_command_line(home, monkeypatch, locks):
     monkeypatch.setattr(t, "_CLAIMED", set())
-    monkeypatch.setattr(t, "_HELD", [])
     monkeypatch.setattr(t, "COMMAND", "login")
     monkeypatch.setattr(sys, "argv", ["elbot.py", "login", "--password", "hunter2"])
     t.claim_key()
@@ -130,6 +134,38 @@ class TestOutgoing:
         for name in ("report.pdf", "api.json", "state/clients.jsonl"):
             (home / name).write_text("x")
             assert t.outgoing_file(str(home / name)) == home / name
+
+    def test_an_agent_sends_only_from_the_upload_folder(self, home, monkeypatch):
+        monkeypatch.setattr(t, "IN_MCP", True)
+        folder = home / "uploads"
+        folder.mkdir()
+        (folder / "report.pdf").write_text("x")
+        (home / "id_ed25519").write_text("secret")
+        (folder / "link.pdf").symlink_to(home / "id_ed25519")
+        with pytest.raises(SystemExit):  # off until the user names a folder
+            t.outgoing_file(str(folder / "report.pdf"))
+        monkeypatch.setenv("ELBOT_UPLOAD_DIR", str(folder))
+        assert t.outgoing_file("report.pdf") == (folder / "report.pdf").resolve()
+        for name in (str(home / "id_ed25519"), "../id_ed25519", "link.pdf"):
+            with pytest.raises(SystemExit):
+                t.outgoing_file(name)
+
+    def test_the_answer_does_not_say_whether_an_outside_file_exists(self, home, monkeypatch, capsys):
+        monkeypatch.setattr(t, "IN_MCP", True)
+        monkeypatch.setenv("ELBOT_UPLOAD_DIR", str(home / "state"))
+        (home / "there").write_text("x")
+        said = []
+        for name in ("there", "missing"):
+            with pytest.raises(SystemExit):
+                t.outgoing_file(str(home / name))
+            said.append(capsys.readouterr().err.replace(name, "?"))
+        assert said[0] == said[1]
+
+    def test_an_agent_cannot_read_a_message_from_the_protocol_stream(self, monkeypatch):
+        monkeypatch.setattr(t, "IN_MCP", True)
+        monkeypatch.setattr(t.sys, "stdin", SimpleNamespace(read=lambda: pytest.fail("stdin was read")))
+        with pytest.raises(SystemExit):
+            t.message_text(SimpleNamespace(text=None, text_file="-"))
 
     def test_the_key_pasted_into_a_text_is_refused(self, home):
         t.SESSION_STRING.write_text("1BQANOTEuMTA4LjU2\n")
@@ -162,20 +198,121 @@ class TestToolCalls:
                 assert not {a.dest for a in sp._actions} & {"yes", "read", "out", "set"}, name
 
 
-def test_the_server_outlives_a_request_that_is_not_an_object(monkeypatch, capsys):
-    lines = iter(["[1, 2]\n", "nonsense\n", '{"jsonrpc": "2.0", "id": 7, "method": "ping"}\n', ""])
-    monkeypatch.setattr(t.sys, "stdin", SimpleNamespace(readline=lambda: next(lines)))
-    monkeypatch.setattr(t, "IN_MCP", False)
+class TestConfirm:
+    """An agent's write goes out only as it was previewed; a person's --yes needs no token."""
 
-    class Client:
-        async def get_me(self):
-            return SimpleNamespace(id=1, title="me")
+    @staticmethod
+    def args(*extra: str):
+        return t.build_parser().parse_args(["send", "--chat", "wife", "--text", "hi", "--json", *extra])
 
-    monkeypatch.setattr(t, "label", lambda _: "me")
-    asyncio.run(t.cmd_mcp(Client(), SimpleNamespace()))
-    replies = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert [r.get("error", {}).get("code") for r in replies] == [-32600, -32700, None]
-    assert replies[-1]["id"] == 7
+    def token(self, capsys, plan=None, **kw) -> str:
+        assert not t.go_ahead(self.args(), plan or {"id": 1}, "DRY RUN", **kw)
+        return json.loads(capsys.readouterr().out)["confirm"]
+
+    def test_an_agent_cannot_write_in_one_step(self, monkeypatch, capsys):
+        monkeypatch.setattr(t, "IN_MCP", True)
+        with pytest.raises(SystemExit):
+            t.go_ahead(self.args("--yes"), {"id": 1}, "DRY RUN")
+        token = self.token(capsys)
+        assert t.go_ahead(self.args("--yes", "--confirm", token), {"id": 1}, "DRY RUN")
+
+    def test_a_person_needs_no_token_but_one_that_is_given_must_match(self):
+        assert t.go_ahead(self.args("--yes"), {"id": 1}, "DRY RUN")
+        with pytest.raises(SystemExit):
+            t.go_ahead(self.args("--yes", "--confirm", "0" * 12), {"id": 1}, "DRY RUN")
+
+    def test_another_target_or_argument_is_refused(self, monkeypatch, capsys):
+        monkeypatch.setattr(t, "IN_MCP", True)
+        token = self.token(capsys)
+        with pytest.raises(SystemExit):
+            t.go_ahead(self.args("--yes", "--confirm", token), {"id": 2}, "DRY RUN")
+        with pytest.raises(SystemExit):
+            t.go_ahead(self.args("--yes", "--confirm", token, "--silent"), {"id": 1}, "DRY RUN")
+
+    def test_a_file_is_bound_by_its_content(self, tmp_path, capsys):
+        path = tmp_path / "report.pdf"
+        path.write_bytes(b"x" * 3_000_000 + b"a")
+        token = self.token(capsys, files=[path])
+        path.write_bytes(b"x" * 3_000_000 + b"b")
+        with pytest.raises(SystemExit):
+            t.go_ahead(self.args("--yes", "--confirm", token), {"id": 1}, "DRY RUN", files=[path])
+
+    def test_a_plan_that_moves_with_the_clock_is_bound_by_what_does_not(self, capsys):
+        token = self.token(capsys, plan={"when": "09:00"}, bind={"id": 1})
+        assert t.go_ahead(self.args("--yes", "--confirm", token), {"when": "09:01"}, "DRY RUN", bind={"id": 1})
+
+    def test_every_tool_with_a_dry_run_takes_the_token(self):
+        for spec in t.tool_specs():
+            props = spec["inputSchema"]["properties"]
+            assert ("yes" in props) == ("confirm" in props), spec["name"]
+
+    def test_send_over_mcp_refuses_yes_without_a_preview(self, monkeypatch):
+        monkeypatch.setattr(t, "IN_MCP", True)
+        sent = []
+
+        class Client:
+            def is_connected(self):
+                return True
+
+            async def send_message(self, *a, **kw):
+                sent.append(a)
+                return SimpleNamespace(id=9, date=None)
+
+        async def resolve(*_, **__):
+            return Chat(id=5, title="Ops", photo=ChatPhotoEmpty(), participants_count=0, date=None, version=0)
+
+        monkeypatch.setattr(t, "resolve", resolve)
+        parser = t.build_parser()
+
+        def call(**arguments):
+            return asyncio.run(t.call_tool(Client(), parser, "send", {"chat": "Ops", "text": "hi", **arguments}))
+
+        assert call(yes=True)["isError"] and not sent
+        token = json.loads(call()["content"][0]["text"])["confirm"]
+        assert not call(yes=True, confirm=token)["isError"]
+        assert len(sent) == 1
+
+
+def test_the_server_outlives_a_request_that_is_not_valid():
+    """The real server on real pipes: noise on stdin or stdout never ends it or reaches the wire."""
+    code = """
+import asyncio, sys
+from types import SimpleNamespace
+import elbot as t
+
+class Client:
+    async def get_me(self):
+        return SimpleNamespace(id=1)
+
+async def noisy(cli, args):
+    import os
+    os.write(1, b"noise")
+    t.result(args, {"ok": True})
+
+t.cmd_whoami = noisy
+Client.is_connected = lambda self: True
+asyncio.run(t.cmd_mcp(Client(), None))
+"""
+    hello = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "x", "version": "1"}}
+    lines = [
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": hello}),
+        json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        "[1, 2]",
+        "nonsense",
+        json.dumps({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "whoami"}}),
+    ]
+    with subprocess.Popen(
+        [sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=ROOT
+    ) as proc:
+        assert proc.stdin and proc.stdout
+        proc.stdin.write("\n".join(lines) + "\n")
+        proc.stdin.flush()
+        replies = []
+        while not replies or replies[-1].get("id") != 7:
+            replies.append(json.loads(proc.stdout.readline()))
+        proc.stdin.close()
+        assert proc.wait(10) == 0
+    assert json.loads(replies[-1]["result"]["content"][0]["text"]) == {"ok": True}
 
 
 class TestExport:
@@ -194,7 +331,7 @@ class TestExport:
 
     @pytest.fixture
     def export(self, tmp_path, monkeypatch):
-        async def resolve(*_):
+        async def resolve(*_, **__):
             return SimpleNamespace(id=5)
 
         monkeypatch.setattr(t, "resolve", resolve)

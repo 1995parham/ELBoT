@@ -16,12 +16,11 @@ import elbot as t
 
 
 @pytest.fixture
-def state(tmp_path, monkeypatch):
+def state(tmp_path, monkeypatch, locks):
     monkeypatch.setattr(t, "STATE_DIR", tmp_path)
     monkeypatch.setattr(t, "ACCOUNT", "spain")
     monkeypatch.setattr(t, "SESSION", tmp_path / "spain.session")
     monkeypatch.setattr(t, "_CLAIMED", set())
-    monkeypatch.setattr(t, "_HELD", [])
     for var in ("ELBOT_PROXY", "all_proxy", "https_proxy", "http_proxy", "ELBOT_ALLOW_MIXED_ROUTES"):
         monkeypatch.delenv(var, raising=False)
     return tmp_path

@@ -17,12 +17,11 @@ import elbot as t
 
 
 @pytest.fixture
-def pinned(tmp_path, monkeypatch):
+def pinned(tmp_path, monkeypatch, locks):
     monkeypatch.setattr(t, "STATE_DIR", tmp_path / "state")
     monkeypatch.setattr(t, "SESSION_STRING", tmp_path / "spain.authkey")
     monkeypatch.setattr(t, "ACCOUNT", "spain")
     monkeypatch.setattr(t, "_CLAIMED", set())
-    monkeypatch.setattr(t, "_HELD", [])
     monkeypatch.delenv("ELBOT_IP_GUARD", raising=False)
     monkeypatch.delenv("ELBOT_PROXY", raising=False)
     for var in ("all_proxy", "https_proxy", "http_proxy"):
@@ -38,6 +37,9 @@ class FakeClient:
         self.connects = 0
         self.location = location
         self.authorized = authorized
+
+    async def catch_up(self):
+        pass
 
     async def connect(self):
         self.connects += 1
