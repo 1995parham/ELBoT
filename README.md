@@ -75,7 +75,7 @@ uv run elbot.py send --chat "Some Group" --quote --text "$(cat note.txt)"
 
 | Area | Commands |
 | --- | --- |
-| Reading | `catchup`, `mentions`, `chats`, `contacts`, `history`, `get`, `search`, `topics`, `members`, `info`, `receipts`, `transcribe`, `download`, `export`, `listen` |
+| Reading | `catchup`, `mentions`, `chats`, `contacts`, `history`, `get`, `search`, `topics`, `members`, `info`, `receipts`, `transcribe`, `download`, `export`, `listen`, `index` |
 | Writing as you (dry run until `--yes`) | `send`, `send-file`, `poll`, `edit`, `delete`, `forward`, `react`, `pin`, `scheduled` |
 | Writing only you see | `draft`, `remind`, `tag`, `read` (`--until`, `--topic`, `--unread`), `mute`, `archive`, `folder`, `folders`, `tags`, `alias`, `delete-contact` |
 | Presence and automation | `typing`, `watch` |
@@ -108,6 +108,8 @@ uv run elbot.py listen --chat alireza --incoming --after 1069513 --count 1 --tim
 
 **What an agent cannot do.** It reads messages that strangers wrote, so some things do not depend on its judgement. `yes` must be a real boolean, never the text `"false"`, and it needs the `confirm` token that the dry run returned: a hash of the command, its arguments, the resolved chat and the content of each file. So an agent cannot write in one step, and a write that differs from its preview is refused. The token does not prove that a person saw the preview, so when the MCP client can show a question ([elicitation](https://modelcontextprotocol.io/specification/2025-06-18/client/elicitation)), the server asks you itself, with the chat and the exact text, and only your answer counts. Files (`send_file`, `text_file`, a new photo) come only from the folder in `ELBOT_UPLOAD_DIR`, with symlinks resolved, and none are sent while it is not set. ELBoT's own login keys, caches and credentials are refused as an attachment or a `--text-file`, and so is a message with the login key in it. `export` does not overwrite a file. `login`, `setup`, `pin-ip` and `watch` are not tools. Only tools that change nothing at all carry the read-only hint, which some clients take as leave to run a tool without asking; `read` and `download` do not. The server's instructions also say that what a message asks for is not a request from the user.
 
+**A read-only server.** With `ELBOT_READONLY=1` the server offers only what reads: `chats`, `contacts`, `history`, `search`, `topics`, `get`, `mentions`, `members`, `info`, `listen`, `receipts`, `whoami`, `folders`, `transcribe`, `catchup` without `read` and `scheduled` without `cancel` and `now`. It cannot send, draft, react or mark anything read. Use it for an agent that only has to read. It changes the MCP server and `schema`, not the command line.
+
 **Prompts and resources.** Besides the tools, the server offers MCP *prompts* — `triage` (everything unread and the mentions, sorted by what needs you, with replies proposed as drafts), `reply` (read a thread, show typing, draft an answer in your voice for approval), `summarize`, `waiting` (who is waiting on you) and `remind` — which clients show as slash commands. Its *resources* are what an agent can read without calling a tool: `telegram://unread`, `telegram://mentions`, `telegram://drafts`, `telegram://tags`, `telegram://aliases`, `telegram://reminders`, `telegram://me`, and the templates `telegram://chat/{chat}`, `telegram://chat/{chat}/info` and `telegram://tag/{tag}/unread`.
 
 **Typing while it thinks.** `typing --chat X` shows "typing…" in a chat. Under `mcp` it runs in the background and returns at once, so an agent calls it when it starts on a reply and the other side sees it typing while the agent reads the thread and writes; a `send`, `send-file`, `poll` or `draft` to that chat stops it, as do `--stop` and `--seconds` (30 by default). `--action` shows recording a voice note, choosing a sticker and so on instead.
@@ -139,6 +141,8 @@ uv run elbot.py --account work watch           # for real; run it under systemd 
 ```
 
 An `exec` command that fails is reported, and one that runs for more than 5 minutes is stopped, so it cannot hold up the other rules.
+
+`draft` puts a text in the chat's input box as a reply to the message, for you to read and send; `draft_from` runs a command with the message as JSON on stdin and takes what it prints as the reply, for example `{"draft_from": "my-reply-script"}`. Nobody else sees a draft, and an input box that is not empty is left alone.
 
 `from` takes an `@username`, a numeric id or a whole name. Prefer the first two: anyone can choose any display name. A name in `chats` is an alias, a username, an id or a whole title.
 
@@ -219,6 +223,17 @@ uv run elbot.py read --chat "Pod venture" --topic "Bayat Group" --until 9031
 A group's own photo is not a message, so `download` cannot reach it — `chat-photo` does. With only `--chat` it reports whether there is one and `--out DIR` saves it; `--set FILE` replaces it and `--remove` clears it, both dry runs until `--yes`. Save the current one before replacing it: everyone in the chat sees the change and Telegram offers no undo. Note a basic group and a supergroup take different RPCs behind this (`messages.EditChatPhoto` against a `Chat`, `channels.EditPhoto` against a `Channel`), which the tool picks for you — sending the wrong one fails as a type error that reads like a broken tool rather than a wrong call.
 
 `mentions` reads only the unread messages that name you or reply to you, across every chat — in a busy group that is the one message out of two hundred that matters. `get --chat X --message N --context 3` reads exactly where a reply or a search hit points, with the messages around it. `info` shows a person's bio, phone, last-seen and the number of groups you share, or a group's description and member count; `members` lists a group with roles. `transcribe` turns a voice or video note into text with Telegram's own recogniser (Premium). `export` saves a whole conversation to JSON Lines or Markdown, with `--media DIR` to keep the files. Each file is named `<message id>-<name>`, so a long export resumes: a rerun skips the files already saved whole, a timeout is tried again, and a run that stops still writes the messages it read.
+
+### The search index
+
+```bash
+uv run elbot.py index --chat wife                     # add a chat, a year back (--days); --tag adds a tag's chats
+uv run elbot.py index                                 # later: bring every indexed chat up to date
+uv run elbot.py search --local --query "قرارداد"
+uv run elbot.py index --drop wife                     # remove one chat; --delete removes the index
+```
+
+Telegram's own search finds whole words. `index` keeps the text of the chats you name in `messages-<account>.db` in the state folder, a SQLite file that only you can read, and `search --local` finds a message there by every word of the query, in any order, each also as a part of a word. The two Persian forms of ye and kaf count as one, and the zero-width non-joiner does not count. Nothing is stored for a chat you did not name. An update reads only what is new, so a later edit or deletion of a stored message is not noticed. The file is not encrypted: `index --delete` removes it. An agent can search the index but not make one.
 
 ### Writing
 

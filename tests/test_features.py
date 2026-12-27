@@ -8,6 +8,7 @@ call — the tool call itself is covered in test_ai.
 import asyncio
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from mcp import Client
@@ -203,3 +204,52 @@ class TestPromptsAndResources:
 
 def test_typing_stops_quietly_when_nothing_runs():
     assert t.stop_typing(123) is False
+
+
+class TestDraftAction:
+    """A rule prepares a reply in the input box; it never sends, and never replaces the user's own text."""
+
+    class Client:
+        def __init__(self, waiting: str = ""):
+            self.waiting, self.saved = waiting, []
+
+        async def get_drafts(self, _peer):
+            return SimpleNamespace(text=self.waiting)
+
+        async def __call__(self, request):
+            self.saved.append(request)
+
+    def run(self, action: dict, waiting: str = "", dry: bool = False):
+        cli = self.Client(waiting)
+        row = {"sender": "Ali", "text": "price?"}
+        w = t.Watched(row, 5, "Ali", private=True, mentioned=False)
+        msg = SimpleNamespace(id=7, peer_id="peer")
+        asyncio.run(t.run_actions(cli, {"name": "r", "actions": [action]}, msg, w, dry))
+        return cli.saved
+
+    def test_the_text_waits_as_a_reply(self):
+        (saved,) = self.run({"draft": "**Soon**"})
+        assert type(saved).__name__ == "SaveDraftRequest"
+        assert (saved.message, saved.reply_to.reply_to_msg_id) == ("Soon", 7)
+
+    def test_a_command_writes_the_reply(self):
+        (saved,) = self.run({"draft_from": "cat >/dev/null; printf 'About %s' \"$ELBOT_TEXT\""})
+        assert saved.message == "About price?"
+
+    @pytest.mark.parametrize("action", [{"draft_from": "true"}, {"draft_from": "exit 3"}])
+    def test_a_command_with_no_answer_leaves_nothing(self, action, capsys):
+        assert self.run(action) == []
+        assert "draft_from failed" in capsys.readouterr().err
+
+    def test_what_the_user_typed_stays(self, capsys):
+        assert self.run({"draft": "Soon"}, waiting="half a sent") == []
+        assert "not empty" in capsys.readouterr().err
+
+    def test_a_dry_run_writes_nothing(self):
+        assert self.run({"draft": "Soon"}, dry=True) == []
+
+    def test_a_draft_is_a_text(self, tmp_path):
+        path = tmp_path / "watch.json"
+        path.write_text(json.dumps({"rules": [{"name": "r", "actions": [{"draft": True}]}]}))
+        with pytest.raises(SystemExit):
+            t.load_rules(path)

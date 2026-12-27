@@ -268,6 +268,44 @@ class TestApproval:
         assert refused.is_error and not done.is_error and sent == ["hi"]
 
 
+class TestReadOnly:
+    """ELBOT_READONLY leaves an agent no way to write, whatever it calls."""
+
+    @pytest.fixture(autouse=True)
+    def _on(self, monkeypatch):
+        monkeypatch.setenv("ELBOT_READONLY", "1")
+
+    def test_only_reads_are_offered(self, specs):
+        assert set(specs) == {t.tool_name(c) for c in t.READ_ONLY | set(t.READONLY_WITHOUT)}
+        assert all(x["annotations"]["readOnlyHint"] for x in specs.values())
+        offered = {p for x in specs.values() for p in x["inputSchema"]["properties"]}
+        assert not offered & {"yes", "confirm", "read", "cancel", "now"}
+
+    @pytest.mark.parametrize(
+        ("name", "arguments"),
+        [
+            ("send", {"chat": "me", "text": "x", "yes": True}),
+            ("draft", {"chat": "me"}),
+            ("catchup", {"read": True}),
+            ("scheduled", {"cancel": [1], "yes": True}),
+        ],
+    )
+    def test_a_write_is_refused(self, parser, name, arguments):
+        with pytest.raises(ValueError, match=r"unknown tool|has no parameter"):
+            t.tool_argv(parser, name, arguments)
+
+    def test_the_server_says_so_and_offers_no_prompt_that_writes(self):
+        async def ask(client):
+            prompts, resources = await client.list_prompts(), await client.list_resources()
+            unread = [str(r.uri) for r in resources.resources]
+            return client.instructions, {p.name for p in prompts.prompts}, unread
+
+        instructions, prompts, resources = served(ask)
+        assert "READ-ONLY" in instructions
+        assert prompts == {"triage", "summarize", "waiting"}
+        assert "telegram://unread" in resources and "telegram://drafts" not in resources
+
+
 class TestDevice:
     def test_default_names_the_tool(self, config):
         assert t.device_identity()["device_model"] == "ELBoT"

@@ -6,6 +6,9 @@ What a user of ELBoT notices, from version 0.14 on. The format follows [Keep a C
 
 ### Added
 
+- `ELBOT_READONLY=1`: the MCP server offers only the tools that read, so an agent cannot write at all.
+- `watch` can prepare an answer: `draft` puts a text in the chat's input box, and `draft_from` takes the text from a command of yours. You read it and send it.
+- `index` and `search --local`: a search index of the chats you name, on your disk, which finds a part of a word and works for Persian typed on any keyboard. Nothing is stored until you run it.
 - Over MCP, the server asks you itself before a write, with the chat and the exact text, when the client can show a question (MCP elicitation). Only your answer lets the write out.
 - `watch --poll`: the watcher also reads the history of the chats its rules name or tag (every 60 seconds), so a message that Telegram's update stream loses is still handled, and handled once.
 

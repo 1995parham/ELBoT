@@ -39,6 +39,7 @@ import random
 import re
 import signal
 import socket
+import sqlite3
 import ssl
 import struct
 import sys
@@ -411,7 +412,9 @@ def outgoing_file(name: str) -> Path:
     real = src.resolve()
     secret = real.suffix in (".authkey", ".session", ".session-journal")
     secret |= real.parent == CONFIG_DIR.resolve() and real.match("api*.json")
-    secret |= real.parent == STATE_DIR.resolve() and (real.name == "user.json" or real.match("login-*"))
+    secret |= real.parent == STATE_DIR.resolve() and (
+        real.name == "user.json" or real.match("login-*") or real.match("messages-*")
+    )
     if secret:
         die(f"{src} is one of ELBoT's own credentials; it never goes into a message")
     return src
@@ -1936,6 +1939,152 @@ async def cmd_history(cli, args) -> None:
     print(f"\n-- {len(rows)} message(s)", file=sys.stderr)
 
 
+# --- a search index on this disk ---------------------------------------------
+#
+# Telegram searches whole words, one page at a time, and only online. The index
+# keeps the text of the chats the user names in one SQLite file per account, so
+# a part of a word is found at once. Nothing is stored for any other chat.
+
+#: How far back a chat is read when it is first indexed.
+INDEX_DAYS = 365
+
+#: How many messages are stored in one step; a run that stops goes on from the last one.
+INDEX_BATCH = 500
+
+#: Persian is typed with two forms of ye and kaf, and with or without the zero-width non-joiner.
+_SAME_LETTER = str.maketrans({"ي": "ی", "ك": "ک", "\u200c": None})
+
+
+def fold(text: str) -> str:
+    """Text as the index compares it: lower case, one line, one form of each Persian letter."""
+    return " ".join(text.casefold().translate(_SAME_LETTER).split())
+
+
+def messages_file() -> Path:
+    return STATE_DIR / f"messages-{ACCOUNT}.db"
+
+
+@contextlib.contextmanager
+def message_index(create: bool = False):
+    """The index of this account; dies when there is none and it is not to be made."""
+    path = messages_file()
+    if create:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
+    elif not path.exists():
+        die("nothing is indexed yet: name the chats with `index --chat …` first")
+    try:
+        with contextlib.closing(sqlite3.connect(path, timeout=30)) as db:
+            db.executescript(
+                "CREATE TABLE IF NOT EXISTS chats (id INTEGER PRIMARY KEY, title TEXT, since REAL, newest INTEGER);"
+                "CREATE TABLE IF NOT EXISTS messages (chat INTEGER, id INTEGER, at REAL, folded TEXT, data TEXT,"
+                " PRIMARY KEY (chat, id)) WITHOUT ROWID;"
+            )
+            yield db
+    except sqlite3.DatabaseError as exc:
+        die(f"{path}: {exc}; `index --delete` removes it")
+
+
+async def index_chat(cli, db, entity, days: int | None, me_id: int) -> dict:
+    """Store what `entity` has and the index does not, oldest first, and return its row."""
+    known = db.execute("SELECT since, newest FROM chats WHERE id = ?", (entity.id,)).fetchone()
+    since = datetime.now(UTC) - timedelta(days=days or INDEX_DAYS)
+    if known and not (days and since.timestamp() < known[0]):
+        since, newest = datetime.fromtimestamp(known[0], UTC), known[1]
+    else:  # new, or wanted further back than it was read: from the start of the window
+        newest = 0
+    start = {"min_id": newest} if newest else {"offset_date": since}
+    count = "SELECT count(*) FROM messages WHERE chat = ?"
+    before = db.execute(count, (entity.id,)).fetchone()[0]
+    rows: list[tuple] = []
+
+    def store() -> None:
+        with db:
+            db.executemany("INSERT OR REPLACE INTO messages VALUES (?, ?, ?, ?, ?)", rows)
+            db.execute(
+                "INSERT OR REPLACE INTO chats VALUES (?, ?, ?, ?)",
+                (entity.id, label(entity), since.timestamp(), newest),
+            )
+        rows.clear()
+
+    async for msg in cli.iter_messages(entity, reverse=True, **start):
+        newest = max(newest, msg.id)
+        if msg.date and (row := msg_row(msg, me_id))["text"]:
+            data = json.dumps(row, ensure_ascii=False, default=str)
+            rows.append((entity.id, msg.id, msg.date.timestamp(), fold(row["text"]), data))
+        if len(rows) >= INDEX_BATCH:
+            store()
+    store()
+    total = db.execute(count, (entity.id,)).fetchone()[0]
+    return {"id": entity.id, "title": label(entity), "messages": total, "new": total - before}
+
+
+async def cmd_index(cli, args) -> None:
+    """Keep the text of chats on this disk for `search --local`; with no chat, bring the indexed ones up to date.
+
+    An update reads only what came after the last stored message, so a later
+    edit or deletion of an older one is not noticed.
+    """
+    if args.delete:
+        path = messages_file()
+        there = path.exists()
+        for file in (path, path.with_name(f"{path.name}-journal")):
+            file.unlink(missing_ok=True)
+        result(args, {"deleted": there}, "deleted the index" if there else "there is no index")
+        return
+    if args.days is not None and args.days < 1:
+        die("--days must be at least 1")
+    named = [await resolve(cli, ref) for ref in [*(args.chat or []), *(args.drop or [])]]
+    if args.drop:
+        with message_index() as db:
+            with db:
+                for e in named:
+                    db.execute("DELETE FROM messages WHERE chat = ?", (e.id,))
+                    db.execute("DELETE FROM chats WHERE id = ?", (e.id,))
+            db.execute("VACUUM")  # a deleted row stays readable in the file until its page is written again
+        result(args, {"dropped": [entity_row(e) for e in named]}, f"removed {len(named)} chat(s) from the index")
+        return
+    named += [await resolve(cli, str(i)) for i in sorted(tagged_ids(args.tag) or [])]
+    me = await cli.get_me()
+    done, skipped = [], []
+    with message_index(create=bool(named)) as db:
+        have = {e.id for e in named}
+        old = [(i, title) for i, title in db.execute("SELECT id, title FROM chats").fetchall() if i not in have]
+        for ref, title in [*((e, label(e)) for e in named), *old]:
+            try:
+                entity = await resolve(cli, str(ref)) if isinstance(ref, int) else ref
+                done.append(await index_chat(cli, db, entity, args.days, me.id))
+                say(args, f"  {done[-1]['title']}: {done[-1]['messages']} message(s), {done[-1]['new']} new")
+            except (errors.RPCError, ValueError, SystemExit) as exc:  # a chat the account left stops no other
+                skipped.append({"title": title, "error": str(exc)})
+                print(f"  ! {title}: not read: {exc}", file=sys.stderr)
+    result(args, {"chats": done, "skipped": skipped}, f"{len(done)} chat(s) indexed, {len(skipped)} skipped")
+
+
+def search_index(query: str, chat_id: int | None, since, until, limit: int) -> list[dict]:
+    """The newest messages of the index with every word of `query`, in any order, each as a part of a word."""
+    words = fold(query).split()
+    if not words:
+        die("--query is empty")
+    where = " AND ".join(["instr(folded, ?)"] * len(words))
+    values: list = list(words)
+    for clause, value in (
+        ("chat = ?", chat_id),
+        ("at >= ?", since and since.timestamp()),
+        ("at <= ?", until and until.timestamp()),
+    ):
+        if value is not None:
+            where += f" AND {clause}"
+            values.append(value)
+    with message_index() as db:
+        found = db.execute(
+            "SELECT title, chat, data FROM messages JOIN chats ON chats.id = messages.chat "  # noqa: S608 - only `?` in it
+            f"WHERE {where} ORDER BY at DESC LIMIT ?",
+            (*values, limit),
+        ).fetchall()
+    return [{**json.loads(data), "chat": title, "chat_id": chat} for title, chat, data in found]
+
+
 async def cmd_search(cli, args) -> None:
     entity = await resolve(cli, args.chat, partial=True) if args.chat else None
     me = await cli.get_me()
@@ -1943,11 +2092,14 @@ async def cmd_search(cli, args) -> None:
     until = parse_when(args.until, "--until")
 
     rows = []
-    async for msg in cli.iter_messages(entity, search=args.query, limit=args.limit, offset_date=until):
-        if since and msg.date and msg.date.astimezone(UTC) < since:
-            break
-        chat = await msg.get_chat() if entity is None else entity
-        rows.append({**msg_row(msg, me.id), "chat": label(chat), "chat_id": getattr(chat, "id", None)})
+    if args.local:
+        rows = search_index(args.query, entity.id if entity else None, since, until, args.limit)
+    else:
+        async for msg in cli.iter_messages(entity, search=args.query, limit=args.limit, offset_date=until):
+            if since and msg.date and msg.date.astimezone(UTC) < since:
+                break
+            chat = await msg.get_chat() if entity is None else entity
+            rows.append({**msg_row(msg, me.id), "chat": label(chat), "chat_id": getattr(chat, "id", None)})
 
     if emit(rows, args):
         return
@@ -4639,7 +4791,7 @@ RULE_KEYS = {
     "private",
     "actions",
 }
-ACTION_KEYS = {"notify", "react", "log", "forward", "exec", "mark_read"}
+ACTION_KEYS = {"notify", "react", "log", "forward", "exec", "mark_read", "draft", "draft_from"}
 
 
 def load_rules(path: Path | None = None) -> list[dict]:
@@ -4665,6 +4817,9 @@ def load_rules(path: Path | None = None) -> list[dict]:
             bad = set(action) - ACTION_KEYS
             if bad:
                 die(f"{where}: unknown action {sorted(bad)}; allowed: {sorted(ACTION_KEYS)}")
+            for key in ("draft", "draft_from"):
+                if key in action and not isinstance(action[key], str):
+                    die(f"{where}: {key} takes a text, not {action[key]!r}")
         if rule.get("regex"):
             try:
                 re.compile(rule["regex"])
@@ -4701,6 +4856,12 @@ WATCH_EXAMPLE = {
             "accounts": ["work"],
             "private": True,
             "actions": [{"exec": "jq -r .text >> ~/work-inbox.txt"}],
+        },
+        {
+            "name": "prepare an answer, which I send",
+            "tags": ["client"],
+            "private": True,
+            "actions": [{"draft": "Thank you, I will look at it today."}, {"notify": True}],
         },
     ]
 }
@@ -4787,19 +4948,22 @@ def desktop_notify(title: str, text: str) -> None:
 EXEC_TIMEOUT = 300.0
 
 
-async def run_exec(command: str, payload: str, env: dict[str, str]) -> None:
-    """Run a rule's shell command with the message on stdin; raises OSError when it fails."""
+async def run_exec(command: str, payload: str, env: dict[str, str], keep: bool = False) -> str:
+    """Run a rule's shell command with the message on stdin; raises OSError when it fails.
+
+    Returns what it printed with `keep`, else nothing.
+    """
     proc = await asyncio.create_subprocess_shell(
         command,
         stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE if keep else asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL,
         env={**os.environ, **env},
         umask=STARTING_UMASK,
         start_new_session=True,  # a group of its own, so a timeout ends its children too
     )
     try:
-        await asyncio.wait_for(proc.communicate(payload.encode()), EXEC_TIMEOUT)
+        out, _ = await asyncio.wait_for(proc.communicate(payload.encode()), EXEC_TIMEOUT)
     except TimeoutError:
         raise OSError(f"stopped after {EXEC_TIMEOUT:.0f}s") from None
     finally:
@@ -4809,11 +4973,32 @@ async def run_exec(command: str, payload: str, env: dict[str, str]) -> None:
             await proc.wait()
     if proc.returncode:
         raise OSError(f"exit status {proc.returncode}")
+    return (out or b"").decode(errors="replace").strip()
+
+
+async def draft_reply(cli, msg, text: str) -> None:
+    """Put a reply to `msg` in the chat's input box, unless something waits there already.
+
+    Nobody sees it and nothing goes out. What the user half-typed is theirs, so
+    a box that is not empty is left alone.
+    """
+    if not text:
+        raise ValueError("the reply is empty")
+    current = await cli.get_drafts(msg.peer_id)
+    if getattr(current, "text", ""):
+        raise ValueError("the input box is not empty")
+    body_, entities = build_message(text)
+    reply = InputReplyToMessage(reply_to_msg_id=msg.id)
+    await cli(SaveDraftRequest(peer=msg.peer_id, message=body_, entities=entities or None, reply_to=reply))
 
 
 async def run_actions(cli, rule: dict, msg, w: Watched, dry: bool) -> list[str]:
     """Carry out a matched rule's actions; return what was done, for the log."""
     done = []
+    payload = json.dumps(
+        {**w.row, "chat": w.chat_title, "chat_id": w.chat_id, "rule": rule["name"]}, ensure_ascii=False, default=str
+    )
+    env = {"ELBOT_RULE": rule["name"], "ELBOT_CHAT": w.chat_title, "ELBOT_TEXT": w.row["text"]}
     for action in rule["actions"]:
         for kind_, value in action.items():
             if not value:
@@ -4833,26 +5018,17 @@ async def run_actions(cli, rule: dict, msg, w: Watched, dry: bool) -> list[str]:
                     path = Path(str(value)).expanduser()
                     path.parent.mkdir(parents=True, exist_ok=True)
                     with path.open("a") as fh:
-                        fh.write(
-                            json.dumps(
-                                {**w.row, "chat": w.chat_title, "chat_id": w.chat_id, "rule": rule["name"]},
-                                ensure_ascii=False,
-                                default=str,
-                            )
-                            + "\n"
-                        )
+                        fh.write(payload + "\n")
                 elif kind_ == "forward":
                     await cli.forward_messages(await resolve(cli, str(value)), msg.id, msg.peer_id)
                 elif kind_ == "mark_read":
                     await cli.send_read_acknowledge(msg.peer_id, max_id=msg.id)
                 elif kind_ == "exec":
-                    payload = json.dumps(
-                        {**w.row, "chat": w.chat_title, "chat_id": w.chat_id, "rule": rule["name"]},
-                        ensure_ascii=False,
-                        default=str,
-                    )
-                    env = {"ELBOT_RULE": rule["name"], "ELBOT_CHAT": w.chat_title, "ELBOT_TEXT": w.row["text"]}
                     await run_exec(str(value), payload, env)
+                elif kind_ == "draft":
+                    await draft_reply(cli, msg, str(value))
+                elif kind_ == "draft_from":
+                    await draft_reply(cli, msg, await run_exec(str(value), payload, env, keep=True))
             except (errors.RPCError, OSError, ValueError, SystemExit) as exc:
                 print(f"  ! {rule['name']}: {kind_} failed: {exc}", file=sys.stderr)
     return done
@@ -4987,13 +5163,44 @@ async def cmd_watch(cli, args) -> None:
 #: Commands that make no sense as a tool: login is interactive by nature, pin-ip
 #: is a person's decision that an agent must never take for them, and
 #: the server cannot serve itself.
-NOT_TOOLS = {"setup", "login", "mcp", "schema", "accounts", "watch", "doctor", "pin-ip"}
+NOT_TOOLS = {"setup", "login", "mcp", "schema", "accounts", "watch", "doctor", "pin-ip", "index"}
 
 #: Tools that change nothing anywhere, whatever their arguments. Clients may run
 #: these without asking, so a command that marks chats read, writes a file or
 #: edits a local book is not one of them.
 READ_ONLY = {"whoami", "chats", "contacts", "history", "search", "topics", "get", "mentions", "members", "info"}
 READ_ONLY |= {"listen", "receipts"}
+
+#: What an agent gets under ELBOT_READONLY besides READ_ONLY: these read too, once the
+#: parameters that change something are gone.
+READONLY_WITHOUT = {
+    "catchup": {"read"},
+    "scheduled": {"cancel", "now", "yes", "confirm"},
+    "folders": set(),
+    "transcribe": set(),
+}
+
+
+def readonly() -> bool:
+    """Whether the server offers only the tools that read (ELBOT_READONLY=1)."""
+    return os.environ.get("ELBOT_READONLY", "").strip().lower() in {"1", "true", "yes"}
+
+
+def is_tool(cmd: str) -> bool:
+    if cmd in NOT_TOOLS:
+        return False
+    return not readonly() or cmd in READ_ONLY or cmd in READONLY_WITHOUT
+
+
+def tool_parameters(cmd: str, sp: argparse.ArgumentParser) -> dict[str, argparse.Action]:
+    """The options of a command that its tool offers, by name; the same for the schema and for a call."""
+    hidden = READONLY_WITHOUT.get(cmd, set()) if readonly() else set()
+    return {
+        a.dest: a
+        for a in sp._actions
+        if a.option_strings and not isinstance(a, argparse._HelpAction) and a.dest != "json" and a.dest not in hidden
+    }
+
 
 #: The protocols whose servers put a question in the result of a call instead of asking during it.
 MODERN_PROTOCOLS = ("2026-07-28",)
@@ -5030,6 +5237,12 @@ take `tag` to filter by them. Reminders: `remind` (Saved Messages, delivered by 
 with `scheduled`. `receipts` says who read a message.
 - Message text uses Telegram markdown: **bold**, __italic__, ~~strike~~, ||spoiler||, `code`, ```lang fences, \
 [label](url), and lines starting with > as a quote. Single * and _ are literal. Pass parse="none" for logs.
+"""
+
+
+READONLY_NOTE = """\
+- This server is READ-ONLY (ELBOT_READONLY): it has none of the tools that write, so it cannot send, draft, react or \
+mark anything read. Show a proposed reply to the user as text.
 """
 
 
@@ -5080,13 +5293,11 @@ def tool_specs(parser: argparse.ArgumentParser | None = None) -> list[dict]:
     parser = parser or build_parser()
     tools = []
     for cmd, (sp, help_text) in subcommands(parser).items():
-        if cmd in NOT_TOOLS:
+        if not is_tool(cmd):
             continue
         props, required = {}, []
         writes = False
-        for action in sp._actions:
-            if isinstance(action, argparse._HelpAction) or action.dest == "json" or not action.option_strings:
-                continue
+        for action in tool_parameters(cmd, sp).values():
             props[action.dest] = param_schema(action)
             writes = writes or action.dest == "yes"
             if action.required:
@@ -5107,7 +5318,7 @@ def tool_specs(parser: argparse.ArgumentParser | None = None) -> list[dict]:
                     "required": required,
                     "additionalProperties": False,
                 },
-                "annotations": {"readOnlyHint": cmd in READ_ONLY, "openWorldHint": True},
+                "annotations": {"readOnlyHint": readonly() or cmd in READ_ONLY, "openWorldHint": True},
             }
         )
     return tools
@@ -5121,12 +5332,12 @@ def _with_value(opt: str, value) -> list[str]:
 
 def tool_argv(parser: argparse.ArgumentParser, name: str, arguments: dict) -> list[str]:
     """Turn a tool call back into the command line it stands for (+ --json)."""
-    cmds = {tool_name(c): c for c in subcommands(parser) if c not in NOT_TOOLS}
+    cmds = {tool_name(c): c for c in subcommands(parser) if is_tool(c)}
     if name not in cmds:
         raise ValueError(f"unknown tool {name!r}")
     cmd = cmds[name]
     sp = subcommands(parser)[cmd][0]
-    actions = {a.dest: a for a in sp._actions if a.option_strings and not isinstance(a, argparse._HelpAction)}
+    actions = tool_parameters(cmd, sp)
     argv = [cmd]
     for key, value in (arguments or {}).items():
         action = actions.get(key)
@@ -5215,6 +5426,9 @@ async def run_tool(cli, parser: argparse.ArgumentParser, name: str, arguments: d
 # commands. Resources are the nouns an agent reads without deciding to call a
 # tool: the unread list, the mentions, the drafts, a chat's recent history.
 
+#: The prompts that end in a write, which a read-only server does not offer.
+PROMPTS_THAT_WRITE = {"reply", "remind"}
+
 #: name -> (title, description, [(argument, description, required)], template)
 MCP_PROMPTS: dict[str, tuple[str, str, list[tuple[str, str, bool]], str]] = {
     "triage": (
@@ -5275,12 +5489,13 @@ def prompt_specs() -> list[dict]:
             "arguments": [{"name": a, "description": d, "required": r} for a, d, r in params],
         }
         for name, (title, desc, params, _) in MCP_PROMPTS.items()
+        if not (readonly() and name in PROMPTS_THAT_WRITE)
     ]
 
 
 def render_prompt(name: str, arguments: dict) -> dict:
     """prompts/get: the template filled in, as one user message."""
-    if name not in MCP_PROMPTS:
+    if name not in {spec["name"] for spec in prompt_specs()}:
         raise ValueError(f"unknown prompt {name!r}")
     title, _, params, template = MCP_PROMPTS[name]
     for arg, _, required in params:
@@ -5432,7 +5647,8 @@ def build_server(cli, parser: argparse.ArgumentParser) -> Server:
     async def list_resources(ctx, params):
         rows = [
             {"uri": uri, "name": name, "description": desc, "mimeType": "application/json"}
-            for uri, (name, desc, _, _) in MCP_RESOURCES.items()
+            for uri, (name, desc, tool, _) in MCP_RESOURCES.items()
+            if is_tool(tool)
         ]
         return mt.ListResourcesResult.model_validate({"resources": rows})
 
@@ -5453,7 +5669,7 @@ def build_server(cli, parser: argparse.ArgumentParser) -> Server:
         "elbot",
         title="ELBoT — Telegram secretary",
         version=VERSION,
-        instructions=MCP_INSTRUCTIONS,
+        instructions=MCP_INSTRUCTIONS + (READONLY_NOTE if readonly() else ""),
         on_list_tools=list_tools,
         on_call_tool=on_call,
         on_list_prompts=list_prompts,
@@ -5647,11 +5863,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add_json(sub.add_parser("search", help="full-text search messages"))
     sp.add_argument("--query", required=True)
+    sp.add_argument("--local", action="store_true", help="search the index on this disk (see `index`), not Telegram")
     sp.add_argument("--chat", help="restrict to one chat (default: everywhere)")
     sp.add_argument("--limit", type=int, default=50)
     sp.add_argument("--since", help="stop at this ISO date")
     sp.add_argument("--until", help="start from this ISO date, reading backwards")
     sp.set_defaults(fn=cmd_search)
+
+    sp = sub.add_parser("index", help="keep the text of chats on this disk for `search --local`; alone, update them")
+    g = sp.add_mutually_exclusive_group()
+    g.add_argument("--chat", action="append", help="add this chat; repeatable")
+    g.add_argument("--tag", action="append", help="add the chats with this ELBoT tag; repeatable")
+    g.add_argument("--drop", action="append", metavar="CHAT", help="remove this chat from the index; repeatable")
+    g.add_argument("--delete", action="store_true", help="delete the whole index")
+    sp.add_argument("--days", type=int, help=f"how far back to read (default {INDEX_DAYS} for a new chat)")
+    sp.set_defaults(fn=cmd_index)
 
     sp = sub.add_parser("download", help="save the file behind a [document]/[photo] placeholder")
     sp.add_argument("--chat", required=True)
