@@ -55,7 +55,8 @@ def test_a_hash_survives_the_round_trip_through_an_agent(hash_):
     cli = Client(hash_)
     shown = listed(cli)[1]
     assert shown == str(hash_)
-    assert not call(cli, terminate=shown, yes=True).get("isError")
+    token = json.loads(call(cli, terminate=shown)["content"][0]["text"])["confirm"]
+    assert not call(cli, terminate=shown, yes=True, confirm=token).get("isError")
     assert cli.reset == [hash_]
 
 

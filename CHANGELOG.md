@@ -4,6 +4,21 @@ What a user of ELBoT notices, from version 0.14 on. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+
+- ELBoT refuses to send a password, a token or a key, in every command that writes text and in text files, for a person and an agent alike. Send it by hand in a secret chat, from the app on your phone. No setting turns this off.
+- `ELBOT_UNATTENDED=1`: a script of your own, with no terminal, may write with `--yes` alone.
+
+### Changed
+
+- **A script needs a change:** where no person is at a terminal, `--yes` also needs the `confirm` token of the dry run, or `ELBOT_UNATTENDED=1`. An agent in a shell could write in one step before.
+- `remind` to Saved Messages is a dry run until `--yes`, as every other write.
+- Login codes in Telegram's service chat are shown as `[code hidden]`, also in an export.
+
+### Fixed
+
+- The preview of `forward` showed only the first 120 characters of a message. It shows the whole text, and names a file.
+
 ## [0.14.1] - 2026-12-27
 
 ### Added

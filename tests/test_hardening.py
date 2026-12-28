@@ -216,7 +216,8 @@ class TestConfirm:
         token = self.token(capsys)
         assert t.go_ahead(self.args("--yes", "--confirm", token), {"id": 1}, "DRY RUN")
 
-    def test_a_person_needs_no_token_but_one_that_is_given_must_match(self):
+    def test_a_person_needs_no_token_but_one_that_is_given_must_match(self, monkeypatch):
+        monkeypatch.setattr(t, "person_at_terminal", lambda: True)
         assert t.go_ahead(self.args("--yes"), {"id": 1}, "DRY RUN")
         with pytest.raises(SystemExit):
             t.go_ahead(self.args("--yes", "--confirm", "0" * 12), {"id": 1}, "DRY RUN")
