@@ -4,6 +4,8 @@ What a user of ELBoT notices, from version 0.14 on. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-28
+
 ### Added
 
 - ELBoT refuses to send a password, a token or a key, in every command that writes text and in text files, for a person and an agent alike. Send it by hand in a secret chat, from the app on your phone. No setting turns this off.
