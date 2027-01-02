@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 630" role="img" aria-label="An agent finds an unread voice note from Ada, writes it down as text, shows a dry run of the reply, and sends it after the user says yes.">
+<rect width="1180" height="630" rx="28" fill="#14406E"/><rect x="24" y="24" width="1132" height="582" rx="16" fill="#0B1626"/>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19">
+<text x="64" y="86" fill="#FFB547" font-weight="700">You</text><text x="150" y="86" fill="#EAF5FD">What did I miss?</text>
+<circle cx="158" cy="127" r="6" fill="#5CC4F7"/><text x="176" y="134"><tspan fill="#5CC4F7" font-weight="700">catchup</tspan><tspan fill="#8FB3D0" dx="12"></tspan></text>
+<path d="M158 138v16q0 7 7 7h6" fill="none" stroke="#8FB3D0" stroke-width="2"/><text x="180" y="168" fill="#EAF5FD">Ada, 1 unread: a voice note, 12 seconds</text>
+<circle cx="158" cy="195" r="6" fill="#5CC4F7"/><text x="176" y="202"><tspan fill="#5CC4F7" font-weight="700">transcribe</tspan><tspan fill="#8FB3D0" dx="12">chat: "Ada", message: 4512</tspan></text>
+<path d="M158 206v16q0 7 7 7h6" fill="none" stroke="#8FB3D0" stroke-width="2"/><text x="180" y="236" fill="#EAF5FD">"The table is booked for eight. Can you bring the cake?"</text>
+<text x="64" y="284" fill="#6FE0A6" font-weight="700">Agent</text><text x="150" y="284" fill="#EAF5FD">Ada booked the table for eight and asks you to bring the cake.</text>
+<text x="64" y="318" fill="#FFB547" font-weight="700">You</text><text x="150" y="318" fill="#EAF5FD">Tell her I will.</text>
+<circle cx="158" cy="359" r="6" fill="#5CC4F7"/><text x="176" y="366"><tspan fill="#5CC4F7" font-weight="700">send</tspan><tspan fill="#8FB3D0" dx="12">chat: "Ada", text: "Of course, see you at eight!"</tspan></text>
+<path d="M158 370v16q0 7 7 7h6" fill="none" stroke="#8FB3D0" stroke-width="2"/><text x="180" y="400" fill="#FF9A66" font-weight="700">Dry run: nothing sent. The chat is Ada.</text>
+<text x="64" y="448" fill="#6FE0A6" font-weight="700">Agent</text><text x="150" y="448" fill="#EAF5FD">Shall I send Ada "Of course, see you at eight!"?</text>
+<text x="64" y="482" fill="#FFB547" font-weight="700">You</text><text x="150" y="482" fill="#EAF5FD">Yes</text>
+<circle cx="158" cy="523" r="6" fill="#5CC4F7"/><text x="176" y="530"><tspan fill="#5CC4F7" font-weight="700">send</tspan><tspan fill="#8FB3D0" dx="12">chat: "Ada", text: "Of course, see you at eight!", yes: true</tspan></text>
+<path d="M158 534v16q0 7 7 7h6" fill="none" stroke="#8FB3D0" stroke-width="2"/><text x="180" y="564" fill="#6FE0A6" font-weight="700">Sent</text>
+</g>
+</svg>
